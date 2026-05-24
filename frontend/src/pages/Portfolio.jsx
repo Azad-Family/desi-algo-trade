@@ -2,19 +2,19 @@ import { useState, useEffect } from "react";
 import axios from "axios";
 import { motion } from "framer-motion";
 import { 
-  Wallet, 
+  Briefcase, 
   TrendingUp, 
   TrendingDown, 
   PieChart as PieChartIcon,
   ArrowUpRight,
   ArrowDownRight,
   RefreshCw,
-  Brain,
+  ScanSearch,
   Loader2,
   AlertTriangle,
   Clock,
   Target,
-  ListChecks,
+  ArrowLeftRight,
   BarChart3,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
@@ -60,7 +60,15 @@ const HoldingCard = ({ holding, sellSignal, onSell, sellingSymbol }) => {
       {/* Header row */}
       <div className="flex items-center justify-between mb-2">
         <div className="min-w-0">
-          <h3 className="font-mono text-sm font-semibold leading-tight">{holding.stock_symbol}</h3>
+          <div className="flex items-center gap-1.5">
+            <h3 className="font-mono text-sm font-semibold leading-tight">{holding.stock_symbol}</h3>
+            {holding.is_short && (
+              <Badge className="text-[8px] py-0 px-1 bg-orange-500/20 text-orange-300 border-orange-500/30">SHORT</Badge>
+            )}
+            {holding.product_type === "INTRADAY" && (
+              <Badge className="text-[8px] py-0 px-1 bg-amber-500/20 text-amber-300 border-amber-500/30">INTRA</Badge>
+            )}
+          </div>
           <p className="text-[10px] text-muted-foreground truncate">{holding.stock_name}</p>
         </div>
         <div className="flex gap-1 flex-shrink-0">
@@ -81,13 +89,13 @@ const HoldingCard = ({ holding, sellSignal, onSell, sellingSymbol }) => {
       </div>
 
       {/* Data grid */}
-      <div className="grid grid-cols-4 gap-x-1.5 gap-y-1 text-[11px]">
+      <div className="grid grid-cols-5 gap-x-1.5 gap-y-1 text-[11px]">
         <div>
           <p className="text-muted-foreground text-[9px]">Qty</p>
           <p className="font-mono">{holding.quantity}</p>
         </div>
         <div>
-          <p className="text-muted-foreground text-[9px]">Buy Price</p>
+          <p className="text-muted-foreground text-[9px]">{holding.is_short ? "Entry" : "Buy"} Price</p>
           <p className="font-mono">₹{holding.avg_buy_price?.toLocaleString()}</p>
         </div>
         <div>
@@ -98,10 +106,10 @@ const HoldingCard = ({ holding, sellSignal, onSell, sellingSymbol }) => {
           <p className="text-muted-foreground text-[9px]">Invested</p>
           <p className="font-mono">₹{holding.invested_value?.toLocaleString()}</p>
         </div>
-        {/* <div>
+        <div>
           <p className="text-muted-foreground text-[9px]">Current</p>
           <p className="font-mono">₹{holding.current_value?.toLocaleString()}</p>
-        </div> */}
+        </div>
       </div>
 
       {/* Meta chips — days held, target, SL */}
@@ -125,6 +133,43 @@ const HoldingCard = ({ holding, sellSignal, onSell, sellingSymbol }) => {
         </div>
       )}
 
+      {/* Risk/Reward Bar */}
+      {holding.target_price > 0 && holding.stop_loss > 0 && holding.current_price > 0 && (() => {
+        const entry = holding.avg_buy_price || 0;
+        const target = holding.target_price;
+        const sl = holding.stop_loss;
+        const current = holding.current_price;
+        const isShort = holding.is_short;
+
+        const rangeLow = Math.min(sl, target, entry, current);
+        const rangeHigh = Math.max(sl, target, entry, current);
+        const rangeSpan = rangeHigh - rangeLow || 1;
+
+        const pctSL = ((sl - rangeLow) / rangeSpan) * 100;
+        const pctEntry = ((entry - rangeLow) / rangeSpan) * 100;
+        const pctCurrent = ((current - rangeLow) / rangeSpan) * 100;
+        const pctTarget = ((target - rangeLow) / rangeSpan) * 100;
+
+        const toTargetPct = isShort ? ((entry - target) / entry * 100).toFixed(1) : ((target - entry) / entry * 100).toFixed(1);
+        const toSLPct = isShort ? ((sl - entry) / entry * 100).toFixed(1) : ((entry - sl) / entry * 100).toFixed(1);
+
+        return (
+          <div className="mt-2 px-1">
+            <div className="relative h-3 bg-surface-primary rounded-full overflow-visible">
+              <div className="absolute h-full rounded-full bg-gradient-to-r from-red-500/30 via-zinc-500/10 to-emerald-500/30 w-full" />
+              <div className="absolute w-0.5 h-full bg-red-400" style={{ left: `${pctSL}%` }} title={`SL: ₹${sl}`} />
+              <div className="absolute w-0.5 h-full bg-zinc-400" style={{ left: `${pctEntry}%` }} title={`Entry: ₹${entry}`} />
+              <div className="absolute w-0.5 h-full bg-emerald-400" style={{ left: `${pctTarget}%` }} title={`Target: ₹${target}`} />
+              <div className="absolute w-2.5 h-2.5 rounded-full bg-ai-glow border-2 border-surface-primary top-0" style={{ left: `calc(${pctCurrent}% - 5px)` }} title={`Current: ₹${current}`} />
+            </div>
+            <div className="flex justify-between text-[8px] text-muted-foreground mt-0.5">
+              <span className="text-red-400">SL ({toSLPct}%)</span>
+              <span className="text-emerald-400">Target ({toTargetPct}%)</span>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* P&L — compact inline */}
       <div className={`mt-2 px-2 py-1 rounded flex items-center justify-between text-[11px] ${pnlUp ? 'bg-signal-success/10' : 'bg-signal-danger/10'}`}>
         <span className="text-muted-foreground">P&L</span>
@@ -142,19 +187,49 @@ const HoldingCard = ({ holding, sellSignal, onSell, sellingSymbol }) => {
             ? "bg-signal-danger/10 border border-signal-danger/30"
             : "bg-signal-success/10 border border-signal-success/30"
         }`}>
-          <div className="flex items-center justify-between mb-0.5">
+          <div className="flex items-center justify-between mb-1">
             <span className="font-semibold flex items-center gap-1">
-              <Brain className="w-2.5 h-2.5" /> AI: {sellSignal.action}
+              <ScanSearch className="w-2.5 h-2.5" /> AI: {sellSignal.action}
             </span>
-            {sellSignal.urgency && (
-              <Badge className={`text-[8px] py-0 ${
-                sellSignal.urgency === "immediate" ? "bg-signal-danger/20 text-signal-danger" :
-                sellSignal.urgency === "soon" ? "bg-signal-warning/20 text-signal-warning" :
-                "bg-secondary text-muted-foreground"
-              }`}>{sellSignal.urgency}</Badge>
-            )}
+            <div className="flex items-center gap-1">
+              {sellSignal.confidence != null && (
+                <Badge className={`text-[8px] py-0 font-mono ${
+                  sellSignal.confidence >= 70 ? "bg-signal-success/20 text-signal-success" :
+                  sellSignal.confidence >= 50 ? "bg-signal-warning/20 text-signal-warning" :
+                  "bg-signal-danger/20 text-signal-danger"
+                }`}>{sellSignal.confidence}%</Badge>
+              )}
+              {sellSignal.urgency && (
+                <Badge className={`text-[8px] py-0 ${
+                  sellSignal.urgency === "immediate" ? "bg-signal-danger/20 text-signal-danger" :
+                  sellSignal.urgency === "soon" ? "bg-signal-warning/20 text-signal-warning" :
+                  "bg-secondary text-muted-foreground"
+                }`}>{sellSignal.urgency}</Badge>
+              )}
+            </div>
           </div>
-          <p className="text-muted-foreground leading-relaxed line-clamp-2">{sellSignal.reasoning}</p>
+          {/* Revised levels */}
+          {(sellSignal.revised_target || sellSignal.revised_stop_loss || sellSignal.sell_quantity) && (
+            <div className="flex flex-wrap gap-x-3 gap-y-0.5 mb-1 text-[9px]">
+              {sellSignal.revised_target && (
+                <span className="text-emerald-400">
+                  <Target className="w-2 h-2 inline mr-0.5" />Rev Target: ₹{Number(sellSignal.revised_target).toLocaleString()}
+                </span>
+              )}
+              {sellSignal.revised_stop_loss && (
+                <span className="text-red-400">
+                  <AlertTriangle className="w-2 h-2 inline mr-0.5" />Rev SL: ₹{Number(sellSignal.revised_stop_loss).toLocaleString()}
+                </span>
+              )}
+              {sellSignal.sell_quantity && (
+                <span className="text-foreground">Sell Qty: {sellSignal.sell_quantity}</span>
+              )}
+            </div>
+          )}
+          {sellSignal.horizon_assessment && (
+            <p className="text-[9px] text-muted-foreground/80 italic mb-1">{sellSignal.horizon_assessment}</p>
+          )}
+          <p className="text-muted-foreground leading-relaxed line-clamp-3">{sellSignal.reasoning}</p>
         </div>
       )}
 
@@ -325,7 +400,7 @@ export default function Portfolio() {
             {scanning ? (
               <Loader2 className="w-4 h-4 mr-2 animate-spin" />
             ) : (
-              <Brain className="w-4 h-4 mr-2" />
+              <ScanSearch className="w-4 h-4 mr-2" />
             )}
             {scanning ? "Scanning..." : "AI Sell Scan"}
           </Button>
@@ -380,7 +455,7 @@ export default function Portfolio() {
         }`}>
           <CardContent className="p-4">
             <p className="data-label mb-1 text-[10px] flex items-center gap-1">
-              <Wallet className="w-3 h-3" /> Available Funds
+              <Briefcase className="w-3 h-3" /> Available Funds
             </p>
             <p className="data-value text-lg font-mono">
               ₹{(funds?.available_margin || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}
@@ -396,7 +471,7 @@ export default function Portfolio() {
         >
           <CardContent className="p-4">
             <p className="data-label mb-1 text-[10px] flex items-center gap-1">
-              <ListChecks className="w-3 h-3" /> Pending Signals
+              <ArrowLeftRight className="w-3 h-3" /> Pending Signals
             </p>
             <p className="data-value text-lg font-mono">{dashStats.pending_recommendations || 0}</p>
           </CardContent>
@@ -418,14 +493,14 @@ export default function Portfolio() {
           <Card className="bg-surface-primary border-border-subtle h-full">
             <CardHeader className="border-b border-border-subtle py-3 px-4">
               <CardTitle className="font-heading text-lg flex items-center gap-2">
-                <Wallet className="w-4 h-4 text-muted-foreground" />
+                <Briefcase className="w-4 h-4 text-muted-foreground" />
                 Holdings ({portfolio.holdings.length})
               </CardTitle>
             </CardHeader>
             <CardContent className="p-3">
               {portfolio.holdings.length === 0 ? (
                 <div className="text-center py-12">
-                  <Wallet className="w-10 h-10 text-muted-foreground mx-auto mb-3" />
+                  <Briefcase className="w-10 h-10 text-muted-foreground mx-auto mb-3" />
                   <p className="text-muted-foreground text-sm">No holdings yet</p>
                   <p className="text-xs text-muted-foreground mt-1">Approved trades will appear here</p>
                 </div>

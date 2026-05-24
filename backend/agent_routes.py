@@ -2,7 +2,7 @@
 
 import logging
 from datetime import datetime, timezone
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from database import db
 from models import AgentSession
 from agent_orchestrator import process_message
+from agent_tools import get_all_tool_names, TOOL_PRESETS, TOOL_REGISTRY
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +20,7 @@ agent_router = APIRouter(prefix="/api/agent")
 class UserMessage(BaseModel):
     message: str
     session_id: Optional[str] = None
+    tools: Optional[List[str]] = None
 
 
 async def _get_or_create_session(session_id: Optional[str] = None) -> dict:
@@ -46,6 +48,7 @@ async def _get_or_create_session(session_id: Optional[str] = None) -> dict:
     session = AgentSession(date=today)
     session_dict = session.model_dump()
     await db.agent_sessions.insert_one(session_dict)
+    session_dict.pop("_id", None)
     return session_dict
 
 
@@ -71,7 +74,7 @@ async def send_message(body: UserMessage):
     user_msg = {"role": "user", "blocks": [{"type": "text", "content": body.message}], "timestamp": now}
     session.setdefault("messages", []).append(user_msg)
 
-    response_blocks = await process_message(body.message, session)
+    response_blocks = await process_message(body.message, session, tools=body.tools)
 
     agent_msg = {"role": "agent", "blocks": response_blocks, "timestamp": datetime.now(timezone.utc).isoformat()}
     session["messages"].append(agent_msg)
@@ -96,6 +99,7 @@ async def get_current_session():
         session = AgentSession(date=today)
         doc = session.model_dump()
         await db.agent_sessions.insert_one(doc)
+        doc.pop("_id", None)
     return doc
 
 
@@ -129,6 +133,7 @@ async def create_new_session():
     session = AgentSession(date=today)
     doc = session.model_dump()
     await db.agent_sessions.insert_one(doc)
+    doc.pop("_id", None)
     return doc
 
 
@@ -196,4 +201,20 @@ async def get_agent_status():
             "pending": pending_sells,
             "recent": recent_sells,
         },
+    }
+
+
+@agent_router.get("/tools")
+async def list_agent_tools():
+    """Return available tools and presets for the frontend tool selector."""
+    tools = []
+    for name, decl in TOOL_REGISTRY.items():
+        tools.append({
+            "name": name,
+            "description": decl.description,
+        })
+    tools.sort(key=lambda t: t["name"])
+    return {
+        "tools": tools,
+        "presets": {k: v for k, v in TOOL_PRESETS.items()},
     }

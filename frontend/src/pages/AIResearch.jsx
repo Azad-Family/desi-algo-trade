@@ -3,11 +3,13 @@ import axios from "axios";
 import { motion, AnimatePresence } from "framer-motion";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
+  ScanSearch,
   Brain,
   Search,
+  Layers,
   Loader2,
-  Sparkles,
-  Zap,
+  FileSearch,
+  Radar,
   RefreshCw,
   MessageSquare,
   Clock,
@@ -27,7 +29,13 @@ import {
   DollarSign,
   ChevronRight,
   Filter,
-  Layers,
+  Microscope,
+  LogOut,
+  Timer,
+  ScanLine,
+  Zap,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
 import { Button } from "../components/ui/button";
@@ -402,7 +410,7 @@ function TechnicalSection({ content }) {
 }
 
 function SectionRenderer({ section }) {
-  const Icon = SECTION_ICONS[section.key] || Sparkles;
+  const Icon = SECTION_ICONS[section.key] || FileSearch;
   const color = SECTION_COLORS[section.key] || "text-ai-glow";
   const bg = SECTION_BG[section.key] || "border-border-subtle bg-surface-secondary";
 
@@ -447,6 +455,266 @@ function SectionRenderer({ section }) {
   );
 }
 
+const STEP_META = {
+  analyze: { label: "Analyze", icon: ScanSearch, color: "text-cyan-400", border: "border-cyan-500/30" },
+  verify: { label: "Verify", icon: ShieldAlert, color: "text-amber-400", border: "border-amber-500/30" },
+  signal: { label: "Signal", icon: Target, color: "text-purple-400", border: "border-purple-500/30" },
+};
+
+function ResearchTimeline({ steps, verification }) {
+  const [showVerify, setShowVerify] = useState(false);
+
+  const verifyText = verification || steps.find((s) => s.step?.toLowerCase() === "verify")?.output_preview || "";
+  const isRejected = /\bNO\b|reject|do not proceed/i.test(verifyText);
+
+  return (
+    <div className="rounded-lg border border-purple-500/20 bg-purple-500/5 p-3">
+      <div className="flex items-center gap-3 flex-wrap">
+        {steps.map((step, i) => {
+          const key = (step.step || "").toLowerCase();
+          const meta = STEP_META[key] || STEP_META.analyze;
+          const StepIcon = meta.icon;
+          const isFail = !!step.error;
+          const isSkipped = !!step.skipped;
+          const isVerifyReject = step.proceed_to_signal === false;
+
+          const dotColor = isFail ? "bg-red-400" : isSkipped ? "bg-zinc-400" : isVerifyReject ? "bg-amber-400" : "bg-emerald-400";
+          const label = isFail ? "Failed" : isSkipped ? "Skipped" : isVerifyReject ? "Rejected" : step.confidence != null ? `${step.confidence}%` : "Done";
+          const labelColor = isFail ? "text-red-400" : isSkipped ? "text-zinc-400" : isVerifyReject ? "text-amber-400" : step.confidence >= 70 ? "text-emerald-400" : step.confidence >= 50 ? "text-amber-400" : "text-red-400";
+
+          return (
+            <div key={i} className="flex items-center gap-1.5">
+              {i > 0 && <ChevronRight className="w-3 h-3 text-muted-foreground/30" />}
+              <StepIcon className={`w-3.5 h-3.5 ${meta.color}`} />
+              <span className={`text-[11px] font-semibold ${meta.color}`}>{meta.label}</span>
+              <span className={`w-1.5 h-1.5 rounded-full ${dotColor}`} />
+              <span className={`text-[10px] font-mono font-bold ${labelColor}`}>{label}</span>
+            </div>
+          );
+        })}
+      </div>
+      {verifyText && (
+        <div className="mt-2">
+          <button onClick={() => setShowVerify(!showVerify)} className="text-[10px] text-purple-400 hover:text-purple-300 flex items-center gap-1 transition-colors">
+            {showVerify ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+            {showVerify ? "Hide verification" : `Show devil's advocate review${isRejected ? " (thesis challenged)" : ""}`}
+          </button>
+          <AnimatePresence>
+            {showVerify && (
+              <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
+                <div className="text-xs text-muted-foreground leading-relaxed mt-2 p-3 rounded-md bg-surface-primary border border-border-subtle max-h-48 overflow-y-auto whitespace-pre-wrap">
+                  {verifyText.split("\n").map((line, li) => {
+                    const isChallenge = /risk|concern|warning|caution|downside|against|bearish|weak/i.test(line);
+                    return <p key={li} className={isChallenge ? "text-amber-300/90 font-medium" : ""}>{line}</p>;
+                  })}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ConfidenceRadar({ breakdown }) {
+  if (!breakdown) return null;
+  const dimensions = [
+    { key: "technical", label: "Technical", color: "bg-cyan-500" },
+    { key: "fundamental", label: "Fundamental", color: "bg-emerald-500" },
+    { key: "sentiment", label: "Sentiment", color: "bg-purple-500" },
+    { key: "timing", label: "Timing", color: "bg-amber-500" },
+  ];
+  const hasData = dimensions.some((d) => breakdown[d.key] != null);
+  if (!hasData) return null;
+
+  return (
+    <div className="rounded-lg border border-border-subtle bg-surface-secondary p-4">
+      <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3 flex items-center gap-1.5">
+        <Gauge className="w-3.5 h-3.5" />
+        Confidence Breakdown
+      </h4>
+      <div className="space-y-2.5">
+        {dimensions.map((d) => {
+          const val = breakdown[d.key];
+          if (val == null) return null;
+          const numVal = typeof val === "string" ? parseFloat(val) : val;
+          const displayVal = isNaN(numVal) ? val : numVal;
+          const barWidth = isNaN(numVal) ? 50 : Math.min(numVal, 100);
+          const textColor = isNaN(numVal) ? "text-muted-foreground" : numVal >= 70 ? "text-emerald-400" : numVal >= 50 ? "text-amber-400" : "text-red-400";
+          return (
+            <div key={d.key} className="flex items-center gap-3">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground w-24 shrink-0">{d.label}</span>
+              <div className="flex-1 h-2 bg-surface-primary rounded-full overflow-hidden">
+                <motion.div
+                  initial={{ width: 0 }}
+                  animate={{ width: `${barWidth}%` }}
+                  transition={{ duration: 0.6 }}
+                  className={`h-full rounded-full ${d.color}`}
+                />
+              </div>
+              <span className={`font-mono text-xs font-bold w-12 text-right ${textColor}`}>
+                {isNaN(numVal) ? displayVal : `${numVal}%`}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function VerificationPanel({ verification }) {
+  const [isOpen, setIsOpen] = useState(false);
+  if (!verification) return null;
+
+  const text = typeof verification === "string" ? verification : verification.text || verification.output || "";
+  if (!text) return null;
+
+  const isRejected = /\bNO\b|reject|do not proceed/i.test(text);
+
+  return (
+    <div className={`rounded-lg border overflow-hidden ${isRejected ? "border-red-500/30 bg-red-500/5" : "border-amber-500/20 bg-amber-500/5"}`}>
+      <button
+        onClick={() => setIsOpen(!isOpen)}
+        className="w-full flex items-center gap-2 px-4 py-3 text-left hover:bg-white/5 transition-colors"
+      >
+        <ShieldAlert className={`w-4 h-4 ${isRejected ? "text-red-400" : "text-amber-400"}`} />
+        <span className={`text-xs font-semibold uppercase tracking-wider ${isRejected ? "text-red-400" : "text-amber-400"}`}>
+          Devil&apos;s Advocate Review
+        </span>
+        {isRejected && (
+          <Badge className="text-[9px] bg-red-500/20 text-red-400 border-red-500/30 ml-2">Challenged</Badge>
+        )}
+        <span className="ml-auto">
+          {isOpen ? <ChevronUp className="w-4 h-4 text-muted-foreground" /> : <ChevronDown className="w-4 h-4 text-muted-foreground" />}
+        </span>
+      </button>
+      <AnimatePresence>
+        {isOpen && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            className="overflow-hidden"
+          >
+            <div className="px-4 pb-4">
+              <Separator className="mb-3 bg-border-subtle" />
+              <div className="text-sm text-muted-foreground leading-relaxed whitespace-pre-wrap max-h-64 overflow-y-auto">
+                {text.split("\n").map((line, i) => {
+                  const isChallenge = /risk|concern|warning|caution|downside|against|bearish|weak/i.test(line);
+                  return (
+                    <p key={i} className={`py-0.5 ${isChallenge ? "text-amber-300/90 font-medium" : ""}`}>
+                      {line}
+                    </p>
+                  );
+                })}
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+function SignalCard({ signal, stockSymbol, onApprove, onReject }) {
+  if (!signal || !signal.action || signal.action === "HOLD") return null;
+
+  const isBuy = signal.action === "BUY";
+  const isShort = signal.action === "SHORT";
+  const actionColor = isBuy ? "border-emerald-500/40 bg-emerald-500/5" : isShort ? "border-orange-500/40 bg-orange-500/5" : "border-red-500/40 bg-red-500/5";
+  const actionBadge = isBuy ? "bg-emerald-500 text-white" : isShort ? "bg-orange-500 text-white" : "bg-red-500 text-white";
+  const productBadge = signal.product_type === "INTRADAY" ? "bg-amber-500/20 text-amber-300 border-amber-500/30" : "bg-blue-500/20 text-blue-300 border-blue-500/30";
+
+  const entry = signal.entry_price || signal.current_price || signal.target_price;
+  const target = signal.target_price;
+  const sl = signal.stop_loss;
+
+  let riskReward = null;
+  if (entry && target && sl) {
+    const reward = Math.abs(target - entry);
+    const risk = Math.abs(entry - sl);
+    if (risk > 0) riskReward = (reward / risk).toFixed(2);
+  }
+
+  return (
+    <div className={`rounded-xl border-2 p-5 ${actionColor}`}>
+      <div className="flex items-start justify-between flex-wrap gap-3">
+        <div className="flex items-center gap-3 flex-wrap">
+          <span className={`${actionBadge} font-bold text-lg px-5 py-1.5 rounded-lg tracking-wider`}>{signal.action}</span>
+          {signal.product_type && (
+            <Badge className={`text-[10px] border ${productBadge}`}>{signal.product_type}</Badge>
+          )}
+          <span className="font-mono font-bold text-foreground text-lg">{stockSymbol}</span>
+        </div>
+        <div className="flex gap-2">
+          {onApprove && (
+            <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white" onClick={onApprove}>
+              <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Approve
+            </Button>
+          )}
+          {onReject && (
+            <Button size="sm" variant="outline" className="border-red-500/50 text-red-400 hover:bg-red-500/10" onClick={onReject}>
+              Reject
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 mt-4">
+        {entry && (
+          <div className="flex flex-col">
+            <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Entry</span>
+            <span className="font-mono font-bold text-foreground text-base">₹{Number(entry).toLocaleString()}</span>
+          </div>
+        )}
+        {target && (
+          <div className="flex flex-col">
+            <span className="text-[10px] uppercase tracking-wider text-emerald-400">Target</span>
+            <span className="font-mono font-bold text-emerald-400 text-base">₹{Number(target).toLocaleString()}</span>
+          </div>
+        )}
+        {sl && (
+          <div className="flex flex-col">
+            <span className="text-[10px] uppercase tracking-wider text-red-400">Stop-Loss</span>
+            <span className="font-mono font-bold text-red-400 text-base">₹{Number(sl).toLocaleString()}</span>
+          </div>
+        )}
+        {signal.quantity && (
+          <div className="flex flex-col">
+            <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Qty</span>
+            <span className="font-mono font-bold text-foreground text-base">{signal.quantity}</span>
+          </div>
+        )}
+        {riskReward && (
+          <div className="flex flex-col">
+            <span className="text-[10px] uppercase tracking-wider text-muted-foreground">R:R</span>
+            <span className="font-mono font-bold text-foreground text-base">1:{riskReward}</span>
+          </div>
+        )}
+      </div>
+
+      {signal.trade_horizon && (
+        <div className="mt-3 text-xs text-muted-foreground flex items-center gap-1.5">
+          <Clock className="w-3 h-3" />
+          <span className="font-semibold text-foreground">{signal.trade_horizon}</span>
+          {signal.horizon_rationale && <span className="ml-1">— {signal.horizon_rationale}</span>}
+        </div>
+      )}
+
+      {signal.ai_reasoning && (
+        <details className="mt-3">
+          <summary className="text-[10px] text-muted-foreground cursor-pointer hover:text-foreground transition-colors">Show AI reasoning</summary>
+          <p className="text-xs text-muted-foreground leading-relaxed mt-2 p-3 rounded-md bg-surface-primary border border-border-subtle whitespace-pre-wrap">
+            {signal.ai_reasoning}
+          </p>
+        </details>
+      )}
+    </div>
+  );
+}
+
 export default function AIResearch() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -463,6 +731,7 @@ export default function AIResearch() {
   const [refreshing, setRefreshing] = useState(false);
   const [viewTab, setViewTab] = useState("hybrid");
   const [historyList, setHistoryList] = useState([]);
+  const [historyFilter, setHistoryFilter] = useState("all");
 
   const autoSelectDone = useRef(!!selectedStock);
 
@@ -580,9 +849,11 @@ export default function AIResearch() {
             action: data.signal.action,
             target_price: data.signal.target_price,
             stop_loss: data.signal.stop_loss,
-            ...(data.signal.confidence_breakdown || {}),
             ...(data.signal.key_signals || {}),
           } : {},
+          confidence_breakdown: data.signal?.confidence_breakdown || null,
+          verification: data.verification || null,
+          signal: data.signal || null,
           source: "deep_research",
           created_at: data.completed_at,
           steps: data.steps,
@@ -647,6 +918,7 @@ export default function AIResearch() {
     const match = stocks.find((s) => s.symbol === item.stock_symbol);
     if (match) setSelectedStock(match);
     else setSelectedStock({ symbol: item.stock_symbol, name: item.stock_symbol });
+    setAnalysis(item);
   };
 
   const timeAgo = (iso) => {
@@ -675,7 +947,7 @@ export default function AIResearch() {
         <div>
           <h1 className="font-heading text-3xl font-bold tracking-tight flex items-center gap-3">
             <Brain className="w-8 h-8 text-ai-glow" />
-            Research
+            AI Research
           </h1>
           <p className="text-muted-foreground mt-1">
             {stocks.length} stocks across {sectors.length} sectors — select any stock for AI analysis
@@ -694,7 +966,7 @@ export default function AIResearch() {
             {scanningAll ? (
               <Loader2 className="w-4 h-4 mr-2 animate-spin" />
             ) : (
-              <Zap className="w-4 h-4 mr-2" />
+              <Radar className="w-4 h-4 mr-2" />
             )}
             Scan All Stocks
           </Button>
@@ -739,7 +1011,7 @@ export default function AIResearch() {
               </select>
             </div>
 
-            <ScrollArea className="h-[350px]">
+            <ScrollArea className="h-[calc(100vh-480px)]">
               <div className="space-y-1.5">
                 {filteredStocks.map((stock) => (
                   <motion.div
@@ -788,73 +1060,120 @@ export default function AIResearch() {
             {/* Recent Analysis History */}
             {historyList.length > 0 && (
               <div className="mt-4 pt-4 border-t border-border-subtle">
-                <div className="flex items-center gap-2 mb-3">
+                <div className="flex items-center gap-2 mb-2">
                   <Clock className="w-3.5 h-3.5 text-muted-foreground" />
                   <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                     Recent Analyses
                   </span>
                 </div>
-                <ScrollArea className="h-[160px]">
+                {/* Filter Tabs */}
+                <div className="flex gap-1 mb-2 flex-wrap">
+                  {[
+                    { key: "all", label: "All" },
+                    { key: "entry", label: "Entry" },
+                    { key: "exit", label: "Exit" },
+                    { key: "auto", label: "Auto" },
+                  ].map((f) => (
+                    <button
+                      key={f.key}
+                      onClick={() => setHistoryFilter(f.key)}
+                      className={`text-[10px] px-2 py-0.5 rounded-full font-semibold transition-colors ${
+                        historyFilter === f.key
+                          ? "bg-ai-glow/20 text-ai-glow border border-ai-glow/30"
+                          : "text-muted-foreground hover:text-foreground bg-surface-secondary border border-border-subtle"
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+                <ScrollArea className="h-[calc(100vh-680px)] min-h-[120px]">
                   <div className="space-y-1.5">
-                    {historyList.map((item, idx) => (
-                      <button
-                        key={item.id || idx}
-                        onClick={() => handleHistoryClick(item)}
-                        className={`w-full text-left px-3 py-2 rounded-md transition-colors text-xs
-                                   hover:bg-surface-secondary ${
-                          selectedStock?.symbol === item.stock_symbol
-                            ? "bg-ai-glow/10 border border-ai-glow/20"
-                            : ""
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono font-semibold text-foreground">
-                              {item.stock_symbol}
-                            </span>
-                            {(() => {
-                              const action = item.key_signals?.action;
-                              if (item.mode === "exit" || action === "SELL") {
-                                return <ArrowDownCircle className="w-3 h-3 text-signal-danger" />;
-                              }
-                              if (action === "SHORT") {
-                                return <TrendingDown className="w-3 h-3 text-orange-400" />;
-                              }
-                              if (item.mode === "entry" || action === "BUY") {
-                                return <ArrowUpCircle className="w-3 h-3 text-signal-success" />;
-                              }
-                              return null;
-                            })()}
-                            {item.source === "agent_chat" && (
-                              <MessageSquare className="w-3 h-3 text-purple-400" />
-                            )}
-                          </div>
-                          <span
-                            className={`font-mono font-bold ${
-                              (item.confidence_score || 0) >= 70
-                                ? "text-signal-success"
-                                : (item.confidence_score || 0) >= 50
-                                ? "text-signal-warning"
-                                : "text-signal-danger"
+                    {historyList
+                      .filter((item) => {
+                        if (historyFilter === "all") return true;
+                        if (historyFilter === "entry") return item.mode === "entry" || (!item.mode && item.key_signals?.action !== "SELL");
+                        if (historyFilter === "exit") return item.mode === "exit" || item.key_signals?.action === "SELL" || item.key_signals?.action === "COVER";
+                        if (historyFilter === "auto") return ["auto_scan", "deep_exit_scan", "intraday_exit_scan"].includes(item.source);
+                        return true;
+                      })
+                      .map((item, idx) => {
+                        const action = item.key_signals?.action;
+                        const pnlPct = item.key_signals?.pnl_pct;
+                        const screenerScore = item.key_signals?.screener_score;
+                        const actionBadgeClass =
+                          action === "BUY" ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/30" :
+                          action === "SHORT" ? "bg-orange-500/20 text-orange-300 border-orange-500/30" :
+                          action === "SELL" || action === "COVER" ? "bg-red-500/20 text-red-400 border-red-500/30" :
+                          action === "HOLD" ? "bg-zinc-500/20 text-zinc-400 border-zinc-500/30" : "";
+
+                        return (
+                          <button
+                            key={item.id || idx}
+                            onClick={() => handleHistoryClick(item)}
+                            className={`w-full text-left px-3 py-2 rounded-md transition-colors text-xs
+                                       hover:bg-surface-secondary ${
+                              selectedStock?.symbol === item.stock_symbol
+                                ? "bg-ai-glow/10 border border-ai-glow/20"
+                                : ""
                             }`}
                           >
-                            {item.confidence_score || 0}%
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between mt-0.5">
-                          <span className="text-muted-foreground/70 text-[10px]">
-                            {item.source === "auto_scan" ? "🤖 Auto Scan"
-                              : item.source === "deep_exit_scan" ? "🔍 Exit Scan"
-                              : item.source === "intraday_exit_scan" ? "⏱ Intraday Exit"
-                              : item.source === "scan_all" ? "📊 Scan All"
-                              : item.source === "deep_research" ? "🧠 Deep Research"
-                              : item.mode === "exit" ? "🔍 Exit"
-                              : item.mode || item.analysis_type || "hybrid"}
-                          </span>
-                          <span className="text-muted-foreground/50">{timeAgo(item.created_at)}</span>
-                        </div>
-                      </button>
-                    ))}
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono font-semibold text-foreground">
+                                  {item.stock_symbol}
+                                </span>
+                                {action && (
+                                  <span className={`text-[9px] px-1.5 py-0 rounded-full border font-semibold ${actionBadgeClass}`}>
+                                    {action}
+                                  </span>
+                                )}
+                                {item.source === "agent_chat" && (
+                                  <MessageSquare className="w-3 h-3 text-purple-400" />
+                                )}
+                              </div>
+                              <span
+                                className={`font-mono font-bold ${
+                                  (item.confidence_score || 0) >= 70
+                                    ? "text-signal-success"
+                                    : (item.confidence_score || 0) >= 50
+                                    ? "text-signal-warning"
+                                    : "text-signal-danger"
+                                }`}
+                              >
+                                {item.confidence_score || 0}%
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between mt-0.5">
+                              <span className="text-muted-foreground/70 text-[10px] flex items-center gap-1">
+                                {item.source === "auto_scan" ? <><Radar className="w-3 h-3 inline" /> Auto Scan</>
+                                  : item.source === "deep_exit_scan" ? <><LogOut className="w-3 h-3 inline" /> Exit Scan</>
+                                  : item.source === "intraday_exit_scan" ? <><Timer className="w-3 h-3 inline" /> Intraday Exit</>
+                                  : item.source === "scan_all" ? <><ScanLine className="w-3 h-3 inline" /> Scan All</>
+                                  : item.source === "deep_research" ? <><Brain className="w-3 h-3 inline" /> Deep Research</>
+                                  : item.mode === "exit" ? <><LogOut className="w-3 h-3 inline" /> Exit</>
+                                  : item.mode || item.analysis_type || "hybrid"}
+                              </span>
+                              <span className="text-muted-foreground/50">{timeAgo(item.created_at)}</span>
+                            </div>
+                            {/* Inline pnl_pct and screener_score */}
+                            {/* {(pnlPct != null || screenerScore != null) && (
+                              <div className="flex items-center gap-2 mt-1">
+                                {pnlPct != null && (
+                                  <span className={`text-[9px] font-mono font-semibold ${pnlPct >= 0 ? "text-signal-success" : "text-signal-danger"}`}>
+                                    P&L: {pnlPct >= 0 ? "+" : ""}{Number(pnlPct).toFixed(1)}%
+                                  </span>
+                                )}
+                                {screenerScore != null && (
+                                  <span className="text-[9px] font-mono text-muted-foreground">
+                                    Score: {screenerScore}
+                                  </span>
+                                )}
+                              </div>
+                            )} */}
+                          </button>
+                        );
+                      })}
                   </div>
                 </ScrollArea>
               </div>
@@ -869,7 +1188,7 @@ export default function AIResearch() {
               <div className="flex items-center justify-between flex-wrap gap-3">
                 <div>
                   <CardTitle className="font-heading text-xl flex items-center gap-2">
-                    <Sparkles className="w-5 h-5 text-ai-glow" />
+                    <Brain className="w-5 h-5 text-ai-glow" />
                     {selectedStock ? `Analysis: ${selectedStock.symbol}` : "Select a Stock"}
                   </CardTitle>
                   {selectedStock && (
@@ -891,7 +1210,7 @@ export default function AIResearch() {
                         </>
                       ) : (
                         <>
-                          <Brain className="w-4 h-4 mr-2" />
+                          <ScanSearch className="w-4 h-4 mr-2" />
                           Quick Analyze
                         </>
                       )}
@@ -910,7 +1229,7 @@ export default function AIResearch() {
                         </>
                       ) : (
                         <>
-                          <Layers className="w-4 h-4 mr-2" />
+                          <Brain className="w-4 h-4 mr-2" />
                           Deep Research
                         </>
                       )}
@@ -931,9 +1250,20 @@ export default function AIResearch() {
                     >
                       {/* Meta row */}
                       <div className="flex items-center flex-wrap gap-3 text-xs text-muted-foreground">
+                        {analysis.source === "deep_research" ? (
+                          <Badge className="text-[10px] bg-purple-500/20 text-purple-300 border-purple-500/30">
+                            <Brain className="w-3 h-3 mr-1" />
+                            Deep Research (3-step)
+                          </Badge>
+                        ) : (
+                          <Badge className="text-[10px] bg-cyan-500/20 text-cyan-300 border-cyan-500/30">
+                            <ScanSearch className="w-3 h-3 mr-1" />
+                            Quick Analyze
+                          </Badge>
+                        )}
                         {analysis.created_at && (
                           <div className="flex items-center gap-1.5">
-                            <RefreshCw className="w-3 h-3" />
+                            <Clock className="w-3 h-3" />
                             <span>{new Date(analysis.created_at).toLocaleString()}</span>
                           </div>
                         )}
@@ -1023,68 +1353,61 @@ export default function AIResearch() {
                           </div>
                         )}
 
-                      {/* Correlation Peers */}
-                      {correlationData && correlationData.peers && correlationData.peers.length > 0 && (
-                        <div className="p-3 rounded-lg bg-surface-secondary border border-border-subtle">
-                          <h4 className="text-xs font-semibold text-muted-foreground mb-2 flex items-center gap-1.5">
-                            <Activity className="w-3.5 h-3.5" />
-                            CORRELATED PEERS
-                            {correlationData.beta_nifty && (
-                              <span className="ml-auto text-[10px] font-normal">
-                                Beta vs Nifty: {correlationData.beta_nifty.toFixed(2)}
-                              </span>
-                            )}
-                          </h4>
-                          <div className="grid grid-cols-2 gap-2">
-                            {correlationData.peers.slice(0, 4).map((p) => (
-                              <div key={p.symbol} className="flex items-center justify-between text-xs px-2 py-1 rounded bg-surface-primary border border-border-subtle">
-                                <span className="font-medium">{p.symbol}</span>
-                                <span className="text-muted-foreground">corr: {p.correlation?.toFixed(2)}</span>
-                                <span className={`font-semibold ${
-                                  (p.change_pct_1d || 0) > 0 ? "text-signal-success" : (p.change_pct_1d || 0) < 0 ? "text-signal-danger" : "text-muted-foreground"
-                                }`}>
-                                  {(p.change_pct_1d || 0) > 0 ? "+" : ""}{(p.change_pct_1d || 0).toFixed(1)}%
-                                </span>
-                              </div>
-                            ))}
+                      {/* All report content in one scrollable area */}
+                      <div className="overflow-y-auto max-h-[calc(100vh-340px)] pr-1 custom-scrollbar space-y-5">
+                        {/* Correlation Peers */}
+                        {correlationData && correlationData.peers && correlationData.peers.length > 0 && (
+                          <div className="p-3 rounded-lg bg-surface-secondary border border-border-subtle">
+                            <h4 className="text-xs font-semibold text-muted-foreground mb-2 flex items-center gap-1.5">
+                              <Activity className="w-3.5 h-3.5" />
+                              CORRELATED PEERS
+                              {correlationData.beta_nifty != null && (
+                                <Badge className="ml-auto text-[10px] bg-blue-500/20 text-blue-300 border-blue-500/30">
+                                  Beta: {Number(correlationData.beta_nifty).toFixed(2)}
+                                </Badge>
+                              )}
+                            </h4>
+                            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                              {correlationData.peers.slice(0, 4).map((p) => (
+                                <div key={p.symbol} className="flex flex-col gap-0.5 text-xs px-2.5 py-2 rounded-lg bg-surface-primary border border-border-subtle">
+                                  <div className="flex items-center justify-between">
+                                    <span className="font-mono font-semibold text-foreground">{p.symbol}</span>
+                                    <span className={`font-mono font-semibold ${
+                                      (p.change_pct_1d || 0) > 0 ? "text-signal-success" : (p.change_pct_1d || 0) < 0 ? "text-signal-danger" : "text-muted-foreground"
+                                    }`}>
+                                      {(p.change_pct_1d || 0) > 0 ? "+" : ""}{(p.change_pct_1d || 0).toFixed(1)}%
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center justify-between text-muted-foreground">
+                                    {p.sector && <span className="text-[9px] truncate">{p.sector}</span>}
+                                    <span className="text-[10px]">ρ {p.correlation?.toFixed(2)}</span>
+                                  </div>
+                                  {p.price && <span className="font-mono text-[10px] text-muted-foreground/70">₹{Number(p.price).toLocaleString()}</span>}
+                                </div>
+                              ))}
+                            </div>
                           </div>
-                        </div>
-                      )}
+                        )}
 
-                      {/* Deep Research Steps */}
-                      {analysis?.steps && analysis.steps.length > 0 && (
-                        <div className="p-3 rounded-lg bg-surface-secondary border border-purple-500/20">
-                          <h4 className="text-xs font-semibold text-purple-400 mb-2 flex items-center gap-1.5">
-                            <Layers className="w-3.5 h-3.5" />
-                            DEEP RESEARCH STEPS
-                          </h4>
-                          <div className="space-y-1.5">
-                            {analysis.steps.map((step, i) => (
-                              <div key={i} className="flex items-center gap-2 text-xs">
-                                <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
-                                  step.error ? "bg-red-500/20 text-red-400" :
-                                  step.skipped ? "bg-yellow-500/20 text-yellow-400" :
-                                  "bg-signal-success/20 text-signal-success"
-                                }`}>{i + 1}</span>
-                                <span className="font-medium">{step.step}</span>
-                                {step.confidence && (
-                                  <span className="text-muted-foreground">
-                                    confidence: {step.confidence}
-                                  </span>
-                                )}
-                                {step.skipped && <span className="text-yellow-400">(skipped: {step.reason})</span>}
-                                {step.error && <span className="text-red-400">(failed)</span>}
-                                {step.proceed_to_signal === false && <span className="text-yellow-400">(verification rejected)</span>}
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
+                        {/* Research Steps Timeline */}
+                        {analysis?.steps && analysis.steps.length > 0 && (
+                          <ResearchTimeline steps={analysis.steps} verification={analysis.verification} />
+                        )}
 
-                      <Separator className="bg-border-subtle" />
+                        {/* Confidence Breakdown */}
+                        <ConfidenceRadar breakdown={analysis?.confidence_breakdown} />
 
-                      {/* Sections */}
-                      <ScrollArea className="h-[500px] pr-2">
+                        {/* Signal Card */}
+                        {analysis?.signal && (
+                          <SignalCard
+                            signal={analysis.signal}
+                            stockSymbol={analysis.stock_symbol || selectedStock?.symbol}
+                          />
+                        )}
+
+                        {sectionsToShow.length > 0 && <Separator className="bg-border-subtle" />}
+
+                        {/* Parsed Analysis Sections */}
                         <AnimatePresence mode="wait">
                           <motion.div
                             key={viewTab}
@@ -1099,11 +1422,11 @@ export default function AIResearch() {
                             ))}
                           </motion.div>
                         </AnimatePresence>
-                      </ScrollArea>
+                      </div>
                     </motion.div>
                   ) : (
                     <div className="text-center py-12">
-                      <Brain className="w-16 h-16 text-ai-glow/30 mx-auto mb-4" />
+                      <ScanSearch className="w-16 h-16 text-ai-glow/30 mx-auto mb-4" />
                       <p className="text-muted-foreground">
                         Click &ldquo;Analyze&rdquo; to get AI insights
                       </p>
@@ -1115,7 +1438,7 @@ export default function AIResearch() {
                 </>
               ) : (
                 <div className="text-center py-20">
-                  <Brain className="w-20 h-20 text-ai-glow/20 mx-auto mb-6" />
+                  <ScanSearch className="w-20 h-20 text-ai-glow/20 mx-auto mb-6" />
                   <h3 className="font-heading text-xl mb-2">Select a Stock to Analyze</h3>
                   <p className="text-muted-foreground max-w-md mx-auto">
                     Portfolio holdings are evaluated for EXIT signals; others are scanned for ENTRY

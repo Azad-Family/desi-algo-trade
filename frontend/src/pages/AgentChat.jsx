@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import axios from "axios";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -15,21 +15,27 @@ import {
   ChevronUp,
   Loader2,
   RefreshCw,
-  Sparkles,
-  Brain,
+  FileSearch,
+  Microscope,
   PanelRightOpen,
   PanelRightClose,
   Clock,
   RotateCcw,
-  Wallet,
+  Briefcase,
   Search,
-  Zap,
+  Radar,
   BarChart3,
-  FlaskConical,
-  Globe,
+  TestTubes,
+  LineChart,
   AlertTriangle,
   ArrowUpDown,
   Newspaper,
+  Wrench,
+  Zap,
+  MessageSquare,
+  ScanSearch,
+  Layers,
+  Settings2,
 } from "lucide-react";
 import { Card, CardContent } from "../components/ui/card";
 import { Button } from "../components/ui/button";
@@ -121,7 +127,7 @@ function AnalysisBlock({ data }) {
     <div className="ai-panel p-4 my-2">
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-purple-400" />
+          <FileSearch className="w-4 h-4 text-purple-400" />
           <span className="font-bold text-foreground text-sm">{data.name} ({data.symbol})</span>
           {data.sector && <Badge variant="outline" className="text-[10px]">{data.sector}</Badge>}
         </div>
@@ -269,10 +275,81 @@ function formatTime(iso) {
 }
 
 // ---------------------------------------------------------------------------
-// Right sidebar — Agent Activity Panel
+// Right sidebar — Unified Activity Feed (ticker-style)
 // ---------------------------------------------------------------------------
-function AgentActivityPanel({ status }) {
-  if (!status) {
+function ActivityFeed({ status, schedulerLogs }) {
+  const events = React.useMemo(() => {
+    const items = [];
+
+    if (schedulerLogs?.timestamp) {
+      items.push({
+        type: "scan",
+        icon: Radar,
+        color: "text-cyan-400",
+        accent: "border-l-cyan-400",
+        title: "Market scan completed",
+        detail: `${schedulerLogs.stocks_screened || 0} screened · ${schedulerLogs.signals_generated || 0} signals · ${schedulerLogs.exit_signals || 0} exits`,
+        sub: schedulerLogs.live_recs_queued > 0 ? `${schedulerLogs.live_recs_queued} added to live queue` : null,
+        time: schedulerLogs.timestamp,
+      });
+    }
+
+    if (status?.stock_analyst?.recent) {
+      for (const a of status.stock_analyst.recent) {
+        const conf = a.confidence_score || 0;
+        items.push({
+          type: "analysis",
+          icon: Microscope,
+          color: conf >= 70 ? "text-emerald-400" : conf >= 50 ? "text-amber-400" : "text-red-400",
+          accent: conf >= 70 ? "border-l-emerald-400" : conf >= 50 ? "border-l-amber-400" : "border-l-red-400",
+          title: `Analyzed ${a.stock_symbol}`,
+          detail: `${conf}% confidence`,
+          time: a.created_at,
+        });
+      }
+    }
+
+    if (status?.buy_signal?.recent) {
+      for (const r of status.buy_signal.recent) {
+        items.push({
+          type: "buy",
+          icon: TrendingUp,
+          color: "text-emerald-400",
+          accent: "border-l-emerald-400",
+          title: `BUY ${r.stock_symbol}`,
+          detail: r.target_price > 0 ? `Target ₹${r.target_price.toFixed(0)}` : null,
+          status: r.status,
+          time: r.created_at,
+        });
+      }
+    }
+
+    if (status?.sell_signal?.recent) {
+      for (const r of status.sell_signal.recent) {
+        const isCover = r.action === "COVER" || r.action === "SHORT";
+        items.push({
+          type: "sell",
+          icon: TrendingDown,
+          color: "text-red-400",
+          accent: "border-l-red-400",
+          title: `${isCover ? "COVER" : "SELL"} ${r.stock_symbol}`,
+          detail: r.target_price > 0 ? `Target ₹${r.target_price.toFixed(0)}` : null,
+          status: r.status,
+          time: r.created_at,
+        });
+      }
+    }
+
+    items.sort((a, b) => {
+      const ta = a.time ? new Date(a.time).getTime() : 0;
+      const tb = b.time ? new Date(b.time).getTime() : 0;
+      return tb - ta;
+    });
+
+    return items;
+  }, [status, schedulerLogs]);
+
+  if (!status && !schedulerLogs) {
     return (
       <div className="flex items-center justify-center h-full">
         <Loader2 className="w-5 h-5 text-muted-foreground animate-spin" />
@@ -280,133 +357,99 @@ function AgentActivityPanel({ status }) {
     );
   }
 
+  const pendingBuy = status?.buy_signal?.pending || 0;
+  const pendingSell = status?.sell_signal?.pending || 0;
+  const totalPending = pendingBuy + pendingSell;
+
   return (
     <ScrollArea className="h-full">
-      <div className="p-4 space-y-5">
-        {/* Stock Analyst */}
-        <AgentSection
-          icon={<Brain className="w-4 h-4 text-cyan-400" />}
-          title="Stock Analyst"
-          accentBg="bg-cyan-500/10"
-          accentBorder="border-cyan-500/20"
-          badge={status.stock_analyst?.analyses_today > 0 ? `${status.stock_analyst.analyses_today} today` : null}
-          badgeClass="bg-cyan-500/20 text-cyan-300 border-cyan-500/30"
-        >
-          {status.stock_analyst?.recent?.length > 0 ? (
-            <div className="space-y-1.5">
-              {status.stock_analyst.recent.map((a, i) => (
-                <div key={i} className="flex items-center justify-between px-2 py-1.5 rounded-md bg-surface-secondary/50 text-xs">
-                  <span className="font-mono font-semibold text-foreground">{a.stock_symbol}</span>
-                  <div className="flex items-center gap-2">
-                    <span className={`font-mono font-bold ${(a.confidence_score || 0) >= 70 ? "text-signal-success" : (a.confidence_score || 0) >= 50 ? "text-signal-warning" : "text-signal-danger"}`}>
-                      {a.confidence_score || 0}%
-                    </span>
-                    <span className="text-muted-foreground/50">{timeAgo(a.created_at)}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-xs text-muted-foreground/60 italic">No analyses yet</p>
+      {/* Summary strip */}
+      {(totalPending > 0 || status?.stock_analyst?.analyses_today > 0) && (
+        <div className="flex items-center gap-3 px-4 py-2.5 border-b border-border-subtle text-[10px]">
+          {status?.stock_analyst?.analyses_today > 0 && (
+            <span className="flex items-center gap-1 text-muted-foreground">
+              <Microscope className="w-3 h-3 text-cyan-400" />
+              <span className="font-mono font-semibold text-foreground">{status.stock_analyst.analyses_today}</span> analyzed
+            </span>
           )}
-        </AgentSection>
+          {pendingBuy > 0 && (
+            <span className="flex items-center gap-1 text-muted-foreground">
+              <TrendingUp className="w-3 h-3 text-emerald-400" />
+              <span className="font-mono font-semibold text-emerald-400">{pendingBuy}</span> buy
+            </span>
+          )}
+          {pendingSell > 0 && (
+            <span className="flex items-center gap-1 text-muted-foreground">
+              <TrendingDown className="w-3 h-3 text-red-400" />
+              <span className="font-mono font-semibold text-red-400">{pendingSell}</span> sell
+            </span>
+          )}
+        </div>
+      )}
 
-        {/* Buy Signal Agent */}
-        <AgentSection
-          icon={<TrendingUp className="w-4 h-4 text-emerald-400" />}
-          title="Buy Signal"
-          accentBg="bg-emerald-500/10"
-          accentBorder="border-emerald-500/20"
-          badge={status.buy_signal?.pending > 0 ? `${status.buy_signal.pending} pending` : null}
-          badgeClass="bg-emerald-500/20 text-emerald-300 border-emerald-500/30"
-        >
-          {status.buy_signal?.recent?.length > 0 ? (
-            <div className="space-y-1.5">
-              {status.buy_signal.recent.map((r, i) => (
-                <div key={i} className="flex items-center justify-between px-2 py-1.5 rounded-md bg-surface-secondary/50 text-xs">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-mono font-semibold text-foreground">{r.stock_symbol}</span>
-                    <StatusDot status={r.status} />
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {r.target_price > 0 && <span className="text-signal-success font-mono">{r.target_price.toFixed(0)}</span>}
-                    <span className="text-muted-foreground/50">{timeAgo(r.created_at)}</span>
-                  </div>
+      {/* Feed */}
+      <div className="divide-y divide-border-subtle/50">
+        {events.length === 0 ? (
+          <div className="px-4 py-8 text-center">
+            <Radar className="w-5 h-5 text-muted-foreground/30 mx-auto mb-2" />
+            <p className="text-[11px] text-muted-foreground/40">No activity yet today</p>
+          </div>
+        ) : (
+          events.map((ev, i) => (
+            <motion.div
+              key={`${ev.type}-${i}`}
+              initial={{ opacity: 0, x: 8 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ delay: i * 0.03 }}
+              className={`flex gap-2.5 px-4 py-2.5 border-l-2 ${ev.accent} hover:bg-surface-secondary/30 transition-colors`}
+            >
+              <ev.icon className={`w-3.5 h-3.5 mt-0.5 flex-shrink-0 ${ev.color}`} />
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-foreground truncate">{ev.title}</span>
+                  <span className="text-[9px] text-muted-foreground/40 font-mono flex-shrink-0">{timeAgo(ev.time)}</span>
                 </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-xs text-muted-foreground/60 italic">No buy signals yet</p>
-          )}
-        </AgentSection>
-
-        {/* Sell Signal Agent */}
-        <AgentSection
-          icon={<TrendingDown className="w-4 h-4 text-amber-400" />}
-          title="Sell Signal"
-          accentBg="bg-amber-500/10"
-          accentBorder="border-amber-500/20"
-          badge={status.sell_signal?.pending > 0 ? `${status.sell_signal.pending} pending` : null}
-          badgeClass="bg-amber-500/20 text-amber-300 border-amber-500/30"
-        >
-          {status.sell_signal?.recent?.length > 0 ? (
-            <div className="space-y-1.5">
-              {status.sell_signal.recent.map((r, i) => (
-                <div key={i} className="flex items-center justify-between px-2 py-1.5 rounded-md bg-surface-secondary/50 text-xs">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-mono font-semibold text-foreground">{r.stock_symbol}</span>
-                    <StatusDot status={r.status} />
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {r.target_price > 0 && <span className="text-signal-danger font-mono">{r.target_price.toFixed(0)}</span>}
-                    <span className="text-muted-foreground/50">{timeAgo(r.created_at)}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-xs text-muted-foreground/60 italic">No sell signals yet</p>
-          )}
-        </AgentSection>
+                {ev.detail && <p className="text-[10px] text-muted-foreground mt-0.5">{ev.detail}</p>}
+                {ev.sub && <p className="text-[10px] text-purple-400 mt-0.5">{ev.sub}</p>}
+                {ev.status && ev.status !== "executed" && (
+                  <span className={`inline-block mt-1 text-[9px] font-semibold px-1.5 py-0.5 rounded-full ${
+                    ev.status === "pending" ? "bg-amber-500/15 text-amber-400" :
+                    ev.status === "approved" ? "bg-emerald-500/15 text-emerald-400" :
+                    ev.status === "rejected" ? "bg-red-500/15 text-red-400" :
+                    "bg-surface-secondary text-muted-foreground"
+                  }`}>{ev.status}</span>
+                )}
+              </div>
+            </motion.div>
+          ))
+        )}
       </div>
     </ScrollArea>
   );
 }
 
-function AgentSection({ icon, title, accentBg, accentBorder, badge, badgeClass, children }) {
-  return (
-    <div className={`rounded-xl border ${accentBorder} ${accentBg} p-3`}>
-      <div className="flex items-center justify-between mb-2.5">
-        <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded-md bg-surface-primary/50 flex items-center justify-center">{icon}</div>
-          <span className="text-xs font-bold text-foreground">{title}</span>
-        </div>
-        {badge && <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full border ${badgeClass}`}>{badge}</span>}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-function StatusDot({ status }) {
-  const cls =
-    status === "pending" ? "bg-signal-warning" :
-    status === "approved" ? "bg-signal-success" :
-    status === "rejected" ? "bg-signal-danger" :
-    "bg-muted-foreground";
-  return <span className={`w-1.5 h-1.5 rounded-full ${cls}`} title={status} />;
-}
-
 // ---------------------------------------------------------------------------
 // Welcome screen
 // ---------------------------------------------------------------------------
-function WelcomeScreen({ onPromptSelect, tradeMode }) {
+function WelcomeScreen({ onPromptSelect, tradeMode, marketContext }) {
+  const nifty = marketContext?.indices?.nifty50;
+  const bankNifty = marketContext?.indices?.nifty_bank;
+  const vix = marketContext?.indices?.india_vix;
+  const regime = marketContext?.regime;
+  const ad = marketContext?.advance_decline;
+  const rawSectors = marketContext?.sector_performance || [];
+
+  const topSectors = (Array.isArray(rawSectors)
+    ? rawSectors.map((s) => ({ name: s.sector || s.name || "?", change: s.avg_change_1d || s.change_1d || 0 }))
+    : Object.entries(rawSectors).map(([name, info]) => ({ name, change: typeof info === "object" ? (info.avg_change_1d || 0) : (info || 0) }))
+  ).sort((a, b) => Math.abs(b.change) - Math.abs(a.change)).slice(0, 6);
+
   const actionCategories = [
     {
       label: "Market Intel",
-      icon: Globe,
+      icon: LineChart,
       color: "text-cyan-400",
-      bg: "bg-cyan-500/10 border-cyan-500/20",
+      bg: "bg-cyan-500/8 border-cyan-500/15 hover:border-cyan-500/30",
       actions: [
         { text: `${greeting()}! What's happening in the market?`, icon: Newspaper },
         { text: "What are the top movers today?", icon: BarChart3 },
@@ -416,27 +459,27 @@ function WelcomeScreen({ onPromptSelect, tradeMode }) {
       label: "Find Trades",
       icon: Search,
       color: "text-emerald-400",
-      bg: "bg-emerald-500/10 border-emerald-500/20",
+      bg: "bg-emerald-500/8 border-emerald-500/15 hover:border-emerald-500/30",
       actions: [
         { text: "I'm bullish on IT sector today", icon: TrendingUp },
-        { text: "Find me short-term trading opportunities", icon: Zap },
+        { text: "Find me short-term trading opportunities", icon: Radar },
       ],
     },
     {
       label: "Deep Analysis",
-      icon: Brain,
+      icon: Microscope,
       color: "text-purple-400",
-      bg: "bg-purple-500/10 border-purple-500/20",
+      bg: "bg-purple-500/8 border-purple-500/15 hover:border-purple-500/30",
       actions: [
-        { text: "Analyze INFY, TCS, HDFCBANK", icon: Sparkles },
+        { text: "Analyze INFY, TCS, HDFCBANK", icon: FileSearch },
         { text: "Run deep research on RELIANCE", icon: Search },
       ],
     },
     {
       label: "Portfolio",
-      icon: Wallet,
+      icon: Briefcase,
       color: "text-amber-400",
-      bg: "bg-amber-500/10 border-amber-500/20",
+      bg: "bg-amber-500/8 border-amber-500/15 hover:border-amber-500/30",
       actions: [
         { text: "Check my portfolio for sell signals", icon: ShieldAlert },
         { text: "How are my holdings doing?", icon: ArrowUpDown },
@@ -445,44 +488,117 @@ function WelcomeScreen({ onPromptSelect, tradeMode }) {
   ];
 
   return (
-    <div className="flex flex-col items-center justify-center h-full px-4">
-      <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="text-center max-w-2xl w-full">
-        <div className="w-16 h-16 rounded-2xl bg-purple-500/20 flex items-center justify-center mx-auto mb-6">
-          <Bot className="w-8 h-8 text-purple-400" />
-        </div>
-        <h2 className="text-2xl font-bold text-foreground mb-2">
-          {greeting()}, {USER_NAME}
-        </h2>
-        <p className="text-muted-foreground text-sm mb-2 leading-relaxed">
-          Your AI trading assistant is ready. Tell me your market thesis and I'll handle the rest.
-        </p>
-        {tradeMode && (
-          <p className="text-[10px] text-muted-foreground/60 mb-8 uppercase tracking-wider">
-            Trading in <span className={tradeMode === "live" ? "text-signal-success font-semibold" : "text-amber-400 font-semibold"}>{tradeMode}</span> mode
+    <div className="flex flex-col items-center justify-center h-full px-4 py-6">
+      <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="max-w-3xl w-full space-y-6">
+        {/* Greeting + mode */}
+        <div className="text-center">
+          <h2 className="text-2xl font-bold text-foreground mb-1">
+            {greeting()}, {USER_NAME}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            What would you like to trade today?
+            {/* {tradeMode && (
+              <span className="ml-2 text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full border inline-flex items-center gap-1" style={{ verticalAlign: "middle" }}>
+                {tradeMode === "live" ? (
+                  <><span className="w-1.5 h-1.5 rounded-full bg-signal-success inline-block animate-pulse" /><span className="text-signal-success font-semibold">LIVE</span></>
+                ) : (
+                  <><TestTubes className="w-2.5 h-2.5 text-amber-400 inline" /><span className="text-amber-400 font-semibold">SANDBOX</span></>
+                )}
+              </span>
+            )} */}
           </p>
+        </div>
+
+        {/* Market snapshot — replaces the robot icon */}
+        {nifty && (
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.05 }}
+            className="rounded-xl border border-border-subtle bg-surface-primary/60 backdrop-blur p-4"
+          >
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              {/* Nifty */}
+              <div>
+                <p className="text-[10px] text-muted-foreground uppercase tracking-wider mb-0.5">Nifty 50</p>
+                <p className="font-mono font-bold text-foreground">{nifty.ltp?.toLocaleString()}</p>
+                {nifty.change_pct != null && (
+                  <p className={`text-xs font-mono ${nifty.change_pct >= 0 ? "text-signal-success" : "text-signal-danger"}`}>
+                    {nifty.change_pct >= 0 ? "+" : ""}{nifty.change_pct.toFixed(2)}%
+                  </p>
+                )}
+              </div>
+              {/* Bank Nifty */}
+              {bankNifty?.ltp && (
+                <div>
+                  <p className="text-[10px] text-muted-foreground uppercase tracking-wider mb-0.5">Bank Nifty</p>
+                  <p className="font-mono font-bold text-foreground">{bankNifty.ltp?.toLocaleString()}</p>
+                  {bankNifty.change_pct != null && (
+                    <p className={`text-xs font-mono ${bankNifty.change_pct >= 0 ? "text-signal-success" : "text-signal-danger"}`}>
+                      {bankNifty.change_pct >= 0 ? "+" : ""}{bankNifty.change_pct.toFixed(2)}%
+                    </p>
+                  )}
+                </div>
+              )}
+              {/* VIX */}
+              {vix?.ltp && (
+                <div>
+                  <p className="text-[10px] text-muted-foreground uppercase tracking-wider mb-0.5">India VIX</p>
+                  <p className={`font-mono font-bold ${vix.ltp > 20 ? "text-red-400" : vix.ltp > 15 ? "text-amber-400" : "text-emerald-400"}`}>
+                    {vix.ltp.toFixed(1)}
+                  </p>
+                  <p className="text-[10px] text-muted-foreground">{vix.ltp > 20 ? "High vol" : vix.ltp > 15 ? "Elevated" : "Low vol"}</p>
+                </div>
+              )}
+              {/* Breadth */}
+              {ad?.ad_ratio && (
+                <div>
+                  <p className="text-[10px] text-muted-foreground uppercase tracking-wider mb-0.5">Market Breadth</p>
+                  <p className={`font-mono font-bold ${ad.ad_ratio > 1 ? "text-emerald-400" : "text-red-400"}`}>
+                    {ad.ad_ratio.toFixed(2)}
+                  </p>
+                  <p className="text-[10px] text-muted-foreground">{ad.advancing || 0}↑ {ad.declining || 0}↓</p>
+                </div>
+              )}
+            </div>
+            {/* Sector movers — compact row */}
+            {/* {topSectors.length > 0 && (
+              <div className="flex items-center gap-2 mt-3 pt-3 border-t border-border-subtle flex-wrap">
+                <span className="text-[9px] text-muted-foreground uppercase tracking-wider">Sectors</span>
+                {topSectors.map((s) => (
+                  <span key={s.name} className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${s.change >= 0 ? "text-signal-success bg-signal-success/8" : "text-signal-danger bg-signal-danger/8"}`}>
+                    {s.name} {s.change >= 0 ? "+" : ""}{s.change.toFixed(1)}%
+                  </span>
+                ))}
+              </div>
+            )} */}
+          </motion.div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-left">
+        {/* Action cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
           {actionCategories.map((cat, ci) => (
             <motion.div
               key={ci}
-              initial={{ opacity: 0, y: 12 }}
+              initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.06 * ci }}
-              className={`rounded-xl border p-4 ${cat.bg}`}
+              transition={{ delay: 0.08 + 0.05 * ci }}
+              className={`rounded-xl border p-4 transition-colors ${cat.bg}`}
             >
-              <div className="flex items-center gap-2 mb-3">
-                <cat.icon className={`w-4 h-4 ${cat.color}`} />
-                <span className={`text-xs font-bold uppercase tracking-wider ${cat.color}`}>{cat.label}</span>
+              <div className="flex items-center gap-2 mb-2.5">
+                <div className="w-6 h-6 rounded-md bg-surface-primary/60 flex items-center justify-center">
+                  <cat.icon className={`w-3.5 h-3.5 ${cat.color}`} />
+                </div>
+                <span className={`text-[11px] font-bold uppercase tracking-wider ${cat.color}`}>{cat.label}</span>
               </div>
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 {cat.actions.map((action, ai) => (
                   <button
                     key={ai}
                     onClick={() => onPromptSelect(action.text)}
-                    className="w-full flex items-center gap-2.5 p-2.5 rounded-lg bg-surface-primary/50 hover:bg-surface-primary border border-transparent hover:border-border-subtle transition-colors text-sm text-muted-foreground hover:text-foreground"
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg bg-surface-primary/40 hover:bg-surface-primary border border-transparent hover:border-border-subtle transition-all text-[13px] text-muted-foreground hover:text-foreground group"
                   >
-                    <action.icon className="w-3.5 h-3.5 flex-shrink-0 opacity-50" />
+                    <action.icon className="w-3.5 h-3.5 flex-shrink-0 opacity-40 group-hover:opacity-70 transition-opacity" />
                     <span className="text-left">{action.text}</span>
                   </button>
                 ))}
@@ -515,7 +631,7 @@ function MarketContextBlock({ data, content }) {
   return (
     <div className="rounded-lg border border-border-subtle bg-surface-primary p-4 my-2 space-y-3">
       <div className="flex items-center gap-2 mb-1">
-        <Globe className="w-4 h-4 text-cyan-400" />
+        <LineChart className="w-4 h-4 text-cyan-400" />
         <span className="text-xs font-bold text-foreground uppercase tracking-wider">Market Overview</span>
         {regime.regime && (
           <Badge variant="outline" className={`text-[10px] ml-auto ${
@@ -656,6 +772,153 @@ function ChatMessage({ message, onStockClick, onApprove, onReject, onPromptSelec
 }
 
 // ---------------------------------------------------------------------------
+// Market Regime Banner
+// ---------------------------------------------------------------------------
+function MarketRegimeBanner({ context }) {
+  const regime = context?.regime || {};
+  const indices = context?.indices || {};
+  const ad = context?.advance_decline || {};
+  const vix = indices?.india_vix;
+  const nifty = indices?.nifty50;
+
+  const regimeLabel = (regime.regime || "UNKNOWN").replace(/_/g, " ");
+  const isBull = regimeLabel.includes("BULL");
+  const isBear = regimeLabel.includes("BEAR");
+
+  const regimeColor = isBull ? "text-emerald-400" : isBear ? "text-red-400" : "text-amber-400";
+  const regimeBg = isBull ? "border-emerald-500/20" : isBear ? "border-red-500/20" : "border-amber-500/20";
+  const RegimeIcon = isBull ? TrendingUp : isBear ? TrendingDown : ArrowUpDown;
+  const dotColor = isBull ? "bg-emerald-400" : isBear ? "bg-red-400" : "bg-amber-400";
+
+  return (
+    <div className={`flex items-center gap-5 px-6 py-2.5 border-b ${regimeBg} bg-surface-primary/40 text-xs`}>
+      <div className="flex items-center gap-2">
+        <div className={`w-2 h-2 rounded-full ${dotColor}`} />
+        <RegimeIcon className={`w-3.5 h-3.5 ${regimeColor}`} />
+        <span className={`font-bold uppercase tracking-wider ${regimeColor}`}>{regimeLabel}</span>
+      </div>
+      <div className="hidden sm:flex items-center gap-4 text-muted-foreground">
+        {nifty?.ltp && (
+          <span className="flex items-center gap-1.5">
+            <span className="text-[10px] uppercase">Nifty</span>
+            <span className={`font-mono font-semibold ${(nifty.change_pct || 0) >= 0 ? "text-signal-success" : "text-signal-danger"}`}>
+              {nifty.ltp.toLocaleString()}
+            </span>
+          </span>
+        )}
+        {vix?.ltp && (
+          <span className="flex items-center gap-1.5">
+            <span className="text-[10px] uppercase">VIX</span>
+            <span className={`font-mono font-semibold ${vix.ltp > 20 ? "text-red-400" : vix.ltp > 15 ? "text-amber-400" : "text-emerald-400"}`}>
+              {vix.ltp.toFixed(1)}
+            </span>
+          </span>
+        )}
+        {ad.ad_ratio && (
+          <span className="flex items-center gap-1.5">
+            <span className="text-[10px] uppercase">Breadth</span>
+            <span className={`font-mono font-semibold ${ad.ad_ratio > 1 ? "text-emerald-400" : "text-red-400"}`}>
+              {ad.ad_ratio.toFixed(2)}
+            </span>
+          </span>
+        )}
+      </div>
+      {regime.sizing_hint && (
+        <span className="text-muted-foreground/50 text-[10px] ml-auto hidden md:inline">{regime.sizing_hint}</span>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Tool Selector
+// ---------------------------------------------------------------------------
+const PRESET_META = {
+  quick_chat: { label: "Chat", icon: MessageSquare, color: "text-muted-foreground", desc: "No tools — fast cheap chat" },
+  market_scan: { label: "Scan", icon: ScanSearch, color: "text-cyan-400", desc: "Market overview + screener" },
+  analyze: { label: "Analyze", icon: Microscope, color: "text-purple-400", desc: "Technical + fundamental + correlation" },
+  deep_analyze: { label: "Deep", icon: Layers, color: "text-amber-400", desc: "Full research pipeline + signals" },
+  trade: { label: "Trade", icon: Zap, color: "text-emerald-400", desc: "Signals + approve/reject trades" },
+  portfolio: { label: "Portfolio", icon: Briefcase, color: "text-blue-400", desc: "Holdings + sell scan" },
+  all: { label: "All", icon: Wrench, color: "text-foreground", desc: "Every tool available" },
+};
+
+function ToolSelector({ activePreset, onPresetChange, selectedTools, allTools, onToggleTool, expanded, onToggleExpand }) {
+  return (
+    <div className="space-y-1.5">
+      {/* Preset pills */}
+      <div className="flex items-center gap-1.5 flex-wrap">
+        <span className="text-[10px] text-muted-foreground/50 uppercase tracking-wider mr-1">Tools</span>
+        {Object.entries(PRESET_META).map(([key, meta]) => {
+          const isActive = activePreset === key;
+          return (
+            <Tooltip key={key}>
+              <TooltipTrigger asChild>
+                <button
+                  onClick={() => onPresetChange(key)}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-all border ${
+                    isActive
+                      ? "bg-surface-secondary border-border-active text-foreground"
+                      : "bg-transparent border-transparent text-muted-foreground hover:text-foreground hover:bg-surface-secondary/50"
+                  }`}
+                >
+                  <meta.icon className={`w-3 h-3 ${isActive ? meta.color : ""}`} />
+                  <span>{meta.label}</span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top" className="text-[11px]">{meta.desc}</TooltipContent>
+            </Tooltip>
+          );
+        })}
+        <button
+          onClick={onToggleExpand}
+          className="ml-auto flex items-center gap-1 text-[10px] text-muted-foreground/50 hover:text-muted-foreground transition-colors"
+        >
+          <Settings2 className="w-3 h-3" />
+          {expanded ? "Hide" : "Custom"}
+        </button>
+      </div>
+
+      {/* Expanded individual toggles */}
+      <AnimatePresence>
+        {expanded && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            className="overflow-hidden"
+          >
+            <div className="flex flex-wrap gap-1.5 py-1.5 px-1">
+              {allTools.map((tool) => {
+                const isOn = selectedTools.includes(tool.name);
+                return (
+                  <Tooltip key={tool.name}>
+                    <TooltipTrigger asChild>
+                      <button
+                        onClick={() => onToggleTool(tool.name)}
+                        className={`px-2 py-0.5 rounded text-[10px] font-mono transition-all border ${
+                          isOn
+                            ? "bg-purple-500/15 border-purple-500/30 text-purple-400"
+                            : "bg-transparent border-border-subtle text-muted-foreground/60 hover:text-muted-foreground hover:border-border-active"
+                        }`}
+                      >
+                        {tool.name.replace(/_/g, " ")}
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="top" className="text-[10px] max-w-[200px]">{tool.description}</TooltipContent>
+                  </Tooltip>
+                );
+              })}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Main page
 // ---------------------------------------------------------------------------
 export default function AgentChat() {
@@ -668,6 +931,13 @@ export default function AgentChat() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [tradeMode, setTradeMode] = useState(null);
   const [pendingCount, setPendingCount] = useState(0);
+  const [marketContext, setMarketContext] = useState(null);
+  const [schedulerLogs, setSchedulerLogs] = useState(null);
+  const [activePreset, setActivePreset] = useState("analyze");
+  const [selectedTools, setSelectedTools] = useState([]);
+  const [allTools, setAllTools] = useState([]);
+  const [toolPresets, setToolPresets] = useState({});
+  const [toolSelectorExpanded, setToolSelectorExpanded] = useState(false);
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
 
@@ -686,13 +956,41 @@ export default function AgentChat() {
 
   const fetchMeta = useCallback(async () => {
     try {
-      const [statusRes, pendingRes] = await Promise.allSettled([
+      const [statusRes, pendingRes, mktRes, schedRes] = await Promise.allSettled([
         axios.get(`${API}/settings/upstox-status`),
         axios.get(`${API}/recommendations/pending`),
+        axios.get(`${API}/market/context`),
+        axios.get(`${API}/sandbox/scheduler/logs?limit=1`),
       ]);
       if (statusRes.status === "fulfilled") setTradeMode(statusRes.value.data.order_mode);
       if (pendingRes.status === "fulfilled") setPendingCount(pendingRes.value.data.length || 0);
+      if (mktRes.status === "fulfilled") setMarketContext(mktRes.value.data);
+      if (schedRes.status === "fulfilled") setSchedulerLogs(schedRes.value.data?.[0] || null);
     } catch { /* non-critical */ }
+  }, []);
+
+  const fetchTools = useCallback(async () => {
+    try {
+      const res = await axios.get(`${API}/agent/tools`);
+      setAllTools(res.data.tools || []);
+      setToolPresets(res.data.presets || {});
+      const defaultPreset = res.data.presets?.analyze || [];
+      setSelectedTools(defaultPreset);
+    } catch {
+      /* tools list non-critical — preset buttons still work */
+    }
+  }, []);
+
+  const handlePresetChange = useCallback((preset) => {
+    setActivePreset(preset);
+    setSelectedTools(toolPresets[preset] || []);
+  }, [toolPresets]);
+
+  const handleToggleTool = useCallback((toolName) => {
+    setActivePreset(null);
+    setSelectedTools((prev) =>
+      prev.includes(toolName) ? prev.filter((t) => t !== toolName) : [...prev, toolName]
+    );
   }, []);
 
   useEffect(() => {
@@ -712,9 +1010,10 @@ export default function AgentChat() {
     loadSession();
     fetchAgentStatus();
     fetchMeta();
+    fetchTools();
     const metaInterval = setInterval(fetchMeta, 30000);
     return () => clearInterval(metaInterval);
-  }, [fetchAgentStatus, fetchMeta]);
+  }, [fetchAgentStatus, fetchMeta, fetchTools]);
 
   const sendMessage = async (text) => {
     if (!text.trim() || loading) return;
@@ -724,7 +1023,9 @@ export default function AgentChat() {
     setLoading(true);
 
     try {
-      const res = await axios.post(`${API}/agent/message`, { message: text, session_id: sessionId });
+      const payload = { message: text, session_id: sessionId };
+      if (selectedTools.length > 0) payload.tools = selectedTools;
+      const res = await axios.post(`${API}/agent/message`, payload);
       const agentMsg = { role: "agent", blocks: res.data.blocks, timestamp: new Date().toISOString() };
       setMessages((prev) => [...prev, agentMsg]);
       if (res.data.session_id) setSessionId(res.data.session_id);
@@ -787,62 +1088,41 @@ export default function AgentChat() {
         {/* ---- Left: Chat ---- */}
         <div className="flex-1 flex flex-col min-w-0">
           {/* Header */}
-          <div className="flex items-center justify-between px-6 py-3 border-b border-border-subtle">
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg bg-purple-500/20 flex items-center justify-center">
-                <Bot className="w-4 h-4 text-purple-400" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h1 className="font-heading font-bold text-foreground text-base">
-                    {hasMessages ? "Trading Agent" : `${greeting()}, ${USER_NAME}`}
-                  </h1>
-                  {tradeMode && (
-                    <Tooltip>
-                      <TooltipTrigger>
-                        <Badge variant="outline" className={`text-[9px] uppercase tracking-wider ${tradeMode === "live" ? "text-signal-success border-signal-success/30 bg-signal-success/10" : "text-amber-400 border-amber-400/30 bg-amber-400/10"}`}>
-                          {tradeMode === "live" ? <span className="w-1.5 h-1.5 rounded-full bg-signal-success mr-1 inline-block animate-pulse" /> : <FlaskConical className="w-2.5 h-2.5 mr-1 inline" />}
-                          {tradeMode}
-                        </Badge>
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        <p className="text-xs">{tradeMode === "live" ? "Orders execute on Upstox" : "Paper trading mode"}</p>
-                      </TooltipContent>
-                    </Tooltip>
-                  )}
-                </div>
-                <p className="text-[10px] text-muted-foreground uppercase tracking-wider">
-                  {agentStatus?.orchestrator?.focus || "AI-powered trading assistant"}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              {pendingCount > 0 && (
-                <Tooltip>
-                  <TooltipTrigger>
-                    <Badge className="badge-pending text-[10px] cursor-default">
-                      {pendingCount} pending
-                    </Badge>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p className="text-xs">{pendingCount} trade{pendingCount !== 1 ? "s" : ""} awaiting approval</p>
-                  </TooltipContent>
-                </Tooltip>
+          <div className="flex items-center justify-between px-6 py-2.5 border-b border-border-subtle">
+            <div className="flex items-center gap-2.5">
+              <h1 className="font-heading font-bold text-foreground text-sm">
+                {hasMessages ? "Trading Agent" : `${greeting()}, ${USER_NAME}`}
+              </h1>
+              {tradeMode && (
+                <Badge variant="outline" className={`text-[9px] uppercase tracking-wider ${tradeMode === "live" ? "text-signal-success border-signal-success/30 bg-signal-success/10" : "text-amber-400 border-amber-400/30 bg-amber-400/10"}`}>
+                  {tradeMode === "live" ? <span className="w-1.5 h-1.5 rounded-full bg-signal-success mr-1 inline-block animate-pulse" /> : <TestTubes className="w-2.5 h-2.5 mr-1 inline" />}
+                  {tradeMode}
+                </Badge>
               )}
-              <Button variant="ghost" size="sm" onClick={handleNewSession} className="text-muted-foreground hover:text-foreground">
-                <RefreshCw className="w-4 h-4 mr-1" /> New
+            </div>
+            <div className="flex items-center gap-1.5">
+              {pendingCount > 0 && (
+                <Badge className="badge-pending text-[10px] cursor-default">{pendingCount} pending</Badge>
+              )}
+              <Button variant="ghost" size="sm" onClick={handleNewSession} className="text-muted-foreground hover:text-foreground h-8 px-2">
+                <RefreshCw className="w-3.5 h-3.5 mr-1" /> New
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => setSidebarOpen(!sidebarOpen)} className="text-muted-foreground hover:text-foreground">
-                {sidebarOpen ? <PanelRightClose className="w-4 h-4" /> : <PanelRightOpen className="w-4 h-4" />}
+              <Button variant="ghost" size="sm" onClick={() => setSidebarOpen(!sidebarOpen)} className="text-muted-foreground hover:text-foreground h-8 px-2">
+                {sidebarOpen ? <PanelRightClose className="w-3.5 h-3.5" /> : <PanelRightOpen className="w-3.5 h-3.5" />}
               </Button>
             </div>
           </div>
+
+          {/* Market Regime Banner */}
+          {marketContext?.regime && (
+            <MarketRegimeBanner context={marketContext} />
+          )}
 
           {/* Messages */}
           <ScrollArea className="flex-1">
             <div className="max-w-3xl mx-auto">
               {!hasMessages ? (
-                <WelcomeScreen onPromptSelect={sendMessage} tradeMode={tradeMode} />
+                <WelcomeScreen onPromptSelect={sendMessage} tradeMode={tradeMode} marketContext={marketContext} />
               ) : (
                 <AnimatePresence>
                   {messages.map((msg, i) => (
@@ -863,9 +1143,21 @@ export default function AgentChat() {
             </div>
           </ScrollArea>
 
-          {/* Input */}
+          {/* Input area */}
           <div className="border-t border-border-subtle px-4 py-3">
-            <div className="max-w-3xl mx-auto">
+            <div className="max-w-3xl mx-auto space-y-2">
+              {/* Tool selector */}
+              <ToolSelector
+                activePreset={activePreset}
+                onPresetChange={handlePresetChange}
+                selectedTools={selectedTools}
+                allTools={allTools}
+                onToggleTool={handleToggleTool}
+                expanded={toolSelectorExpanded}
+                onToggleExpand={() => setToolSelectorExpanded((p) => !p)}
+              />
+
+              {/* Message input */}
               <div className="flex items-end gap-3">
                 <div className="flex-1 relative">
                   <textarea
@@ -904,17 +1196,14 @@ export default function AgentChat() {
               className="border-l border-border-subtle bg-surface-primary/50 overflow-hidden flex-shrink-0 hidden lg:block"
             >
               <div className="h-full flex flex-col" style={{ width: 280 }}>
-                <div className="px-4 py-3 border-b border-border-subtle flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Clock className="w-3.5 h-3.5 text-muted-foreground" />
-                    <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Agent Activity</span>
-                  </div>
-                  <button onClick={() => setSidebarOpen(false)} className="text-muted-foreground hover:text-foreground p-1 transition-colors">
+                <div className="px-4 py-2.5 border-b border-border-subtle flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-foreground uppercase tracking-wider">Activity</span>
+                  <button onClick={() => setSidebarOpen(false)} className="text-muted-foreground hover:text-foreground p-1 rounded-md hover:bg-surface-secondary/50 transition-colors">
                     <PanelRightClose className="w-3.5 h-3.5" />
                   </button>
                 </div>
                 <div className="flex-1 overflow-hidden">
-                  <AgentActivityPanel status={agentStatus} />
+                  <ActivityFeed status={agentStatus} schedulerLogs={schedulerLogs} />
                 </div>
               </div>
             </motion.div>

@@ -1,5 +1,6 @@
 """API routes for the trading application"""
 import logging
+import math
 import os
 from datetime import datetime, timezone
 from typing import Optional
@@ -31,6 +32,27 @@ upstox_client = UpstoxClient()
 
 # Create router
 api_router = APIRouter(prefix="/api")
+
+
+def _sanitize_numpy(obj):
+    """Recursively convert numpy/pandas types to native Python for JSON serialization."""
+    import numpy as np
+    if isinstance(obj, dict):
+        return {k: _sanitize_numpy(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_numpy(v) for v in obj]
+    if isinstance(obj, (np.integer,)):
+        return int(obj)
+    if isinstance(obj, (np.floating,)):
+        v = float(obj)
+        return None if math.isnan(v) else v
+    if isinstance(obj, (np.bool_,)):
+        return bool(obj)
+    if isinstance(obj, (np.ndarray,)):
+        return obj.tolist()
+    if isinstance(obj, float) and math.isnan(obj):
+        return None
+    return obj
 
 
 def _current_trade_mode() -> str:
@@ -192,6 +214,116 @@ async def get_stock(symbol: str):
     return stock
 
 
+@api_router.get("/stocks/quote/{symbols}")
+async def get_stock_quotes(symbols: str):
+    """Get live price quotes for one or more stocks.
+
+    Pass comma-separated symbols, e.g. /stocks/quote/TCS,INFY,RELIANCE
+    Returns ltp, change_percent, volume for each.
+    """
+    sym_list = [s.strip().upper() for s in symbols.split(",") if s.strip()]
+    if not sym_list:
+        raise HTTPException(status_code=400, detail="No symbols provided")
+
+    quotes = await upstox_client.get_batch_quotes(sym_list)
+    results = []
+    for sym in sym_list:
+        q = quotes.get(sym, {})
+        stock = await db.stocks.find_one({"symbol": sym}, {"_id": 0, "name": 1, "sector": 1})
+        results.append({
+            "symbol": sym,
+            "name": stock.get("name", sym) if stock else sym,
+            "sector": stock.get("sector", "") if stock else "",
+            "ltp": float(q.get("ltp", 0)) if q else 0,
+            "change_percent": float(q.get("change_percent", 0)) if q else 0,
+            "volume": int(q.get("volume", 0)) if q else 0,
+            "day_open": float(q.get("ohlc", {}).get("open", 0)) if q else 0,
+            "day_high": float(q.get("ohlc", {}).get("high", 0)) if q else 0,
+            "day_low": float(q.get("ohlc", {}).get("low", 0)) if q else 0,
+        })
+    return {"quotes": results}
+
+
+@api_router.get("/stocks/{symbol}/technical")
+async def get_stock_technical(symbol: str):
+    """Get full technical indicators for a stock.
+
+    Returns RSI, MACD, EMAs, Bollinger Bands, Supertrend, pivots,
+    support/resistance, volume analysis, OBV, and composite score.
+    """
+    symbol = symbol.upper()
+    stock = await db.stocks.find_one({"symbol": symbol}, {"_id": 0})
+    if not stock:
+        raise HTTPException(status_code=404, detail="Stock not found")
+
+    technical_text, indicators_raw = await _get_technical_data(symbol)
+    if not indicators_raw:
+        raise HTTPException(status_code=404, detail=f"No candle data for {symbol}")
+
+    return _sanitize_numpy({
+        "symbol": symbol,
+        "name": stock.get("name", symbol),
+        "current_price": indicators_raw.get("current_price"),
+        "composite_score": indicators_raw.get("composite_score"),
+        "rsi_14": indicators_raw.get("rsi_14"),
+        "macd_histogram": indicators_raw.get("macd_histogram"),
+        "supertrend_signal": indicators_raw.get("supertrend_signal"),
+        "short_term_trend": indicators_raw.get("short_term_trend"),
+        "technical_summary": technical_text,
+        "indicators": indicators_raw,
+    })
+
+
+@api_router.get("/stocks/{symbol}/candles")
+async def get_stock_candles(symbol: str, days: int = 90):
+    """Get historical OHLCV candle data for a stock.
+
+    Returns up to *days* worth of daily candles (default 90).
+    Each candle has: date, open, high, low, close, volume.
+    """
+    symbol = symbol.upper()
+    stock = await db.stocks.find_one({"symbol": symbol}, {"_id": 0})
+    if not stock:
+        raise HTTPException(status_code=404, detail="Stock not found")
+
+    candles = await get_candles_cached(symbol, db, upstox_client)
+    if not candles:
+        raise HTTPException(status_code=404, detail=f"No candle data for {symbol}")
+
+    trimmed = candles[-days:] if len(candles) > days else candles
+    return _sanitize_numpy({
+        "symbol": symbol,
+        "name": stock.get("name", symbol),
+        "count": len(trimmed),
+        "candles": trimmed,
+    })
+
+
+@api_router.get("/stocks/{symbol}/fundamentals")
+async def get_stock_fundamentals(symbol: str):
+    """Get fundamental data for a stock.
+
+    Returns PE ratio, market cap, 52-week range, earnings dates,
+    corporate actions (dividends, splits, bonuses).
+    """
+    symbol = symbol.upper()
+    stock = await db.stocks.find_one({"symbol": symbol}, {"_id": 0})
+    if not stock:
+        raise HTTPException(status_code=404, detail="Stock not found")
+
+    data = await get_fundamentals(symbol)
+    if not data:
+        data = await refresh_fundamentals(symbol)
+
+    summary = format_fundamentals_for_prompt(data)
+    return {
+        "symbol": symbol,
+        "name": stock.get("name", symbol),
+        "fundamentals": data or {},
+        "summary": summary,
+    }
+
+
 # ============ MARKET STATUS ROUTES ============
 @api_router.get("/market/status")
 async def get_market_status():
@@ -210,9 +342,10 @@ async def debug_upstox_config():
     return {
         "sandbox_flag": upstox_client.sandbox,
         "env_UPSTOX_USE_SANDBOX": os.environ.get("UPSTOX_USE_SANDBOX", "<unset>"),
+        "analytics_token": mask(upstox_client.analytics_token),
         "live_access_token": mask(upstox_client.live_access_token),
+        "market_data_token_source": "analytics" if upstox_client.analytics_token else "live",
         "order_access_token": mask(upstox_client.order_access_token),
-        "tokens_are_same": upstox_client.live_access_token == upstox_client.order_access_token,
         "order_base_url": upstox_client.order_base_url,
     }
 
@@ -244,7 +377,7 @@ async def debug_quote(symbol: str):
     import httpx as _httpx
     instrument_key = await upstox_client.resolve_instrument_key(symbol.upper())
     headers = {
-        "Authorization": f"Bearer {upstox_client.live_access_token}",
+        "Authorization": f"Bearer {upstox_client.market_data_token}",
         "Accept": "application/json",
     }
     async with _httpx.AsyncClient() as client:
@@ -563,10 +696,17 @@ async def get_latest_analysis_any():
 
 
 @api_router.get("/ai/analysis/history")
-async def get_analysis_history(limit: int = 20):
-    """Return the most recent analyses across all stocks."""
+async def get_analysis_history(limit: int = 20, date: str = None):
+    """Return the most recent analyses across all stocks.
+
+    Optional ``date`` param (YYYY-MM-DD) filters to analyses created on
+    that day, useful for "today's analyses" queries.
+    """
+    query = {}
+    if date:
+        query["created_at"] = {"$gte": date + "T00:00:00", "$lte": date + "T23:59:59"}
     docs = await db.analysis_history.find(
-        {},
+        query,
         {"_id": 0, "analysis": 0},
     ).sort("created_at", -1).to_list(limit)
     return docs
@@ -678,49 +818,52 @@ async def deep_research_stock(symbol: str, analysis_type: str = "hybrid"):
     result["id"] = str(uuid_lib.uuid4())
     await db.research_logs.insert_one({**result, "_type": "deep_research"})
 
-    # If a signal was generated, persist to analysis_history and trade_recommendations
+    # Always persist deep research to analysis_history (with or without signal)
     mode = _current_trade_mode()
-    if result.get("signal"):
-        sig = result["signal"]
-        analysis_doc = {
-            "id": str(uuid_lib.uuid4()),
-            "stock_symbol": symbol,
-            "analysis": result.get("full_analysis", "")[:2000],
-            "confidence_score": sig.get("confidence_score", 0),
-            "analysis_type": analysis_type,
-            "trade_horizon": sig.get("trade_horizon"),
-            "key_signals": {
-                "action": sig["action"],
-                "target_price": sig.get("target_price"),
-                "stop_loss": sig.get("stop_loss"),
-                "confidence_breakdown": sig.get("confidence_breakdown", {}),
-                **(sig.get("key_signals", {})),
-            },
-            "mode": "entry",
-            "source": "deep_research",
-            "created_at": datetime.now(timezone.utc).isoformat(),
-        }
-        await db.analysis_history.insert_one(analysis_doc)
+    sig = result.get("signal") or {}
+    analysis_doc = {
+        "id": str(uuid_lib.uuid4()),
+        "stock_symbol": symbol,
+        "analysis": result.get("full_analysis", ""),
+        "confidence_score": sig.get("confidence_score") or result.get("final_confidence", 0),
+        "analysis_type": analysis_type,
+        "trade_horizon": sig.get("trade_horizon"),
+        "key_signals": {
+            "action": sig.get("action", "HOLD"),
+            "target_price": sig.get("target_price"),
+            "stop_loss": sig.get("stop_loss"),
+            "confidence_breakdown": sig.get("confidence_breakdown", {}),
+            **(sig.get("key_signals", {})),
+        },
+        "steps": result.get("steps"),
+        "verification": result.get("verification"),
+        "confidence_breakdown": sig.get("confidence_breakdown"),
+        "signal": sig if sig.get("action") else None,
+        "mode": "entry",
+        "source": "deep_research",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.analysis_history.insert_one(analysis_doc)
 
-        if sig["action"] in ("BUY", "SHORT"):
-            trade_rec = TradeRecommendation(
-                stock_symbol=symbol,
-                stock_name=stock["name"],
-                sector=stock.get("sector", ""),
-                action=sig["action"],
-                quantity=sig.get("quantity", 1),
-                target_price=sig["target_price"],
-                current_price=sig["current_price"],
-                stop_loss=sig.get("stop_loss"),
-                ai_reasoning=sig.get("ai_reasoning", "")[:500],
-                confidence_score=sig["confidence_score"],
-                trade_horizon=sig.get("trade_horizon", "short_term"),
-                horizon_rationale=sig.get("horizon_rationale"),
-                key_signals=sig.get("key_signals", {}),
-                product_type=sig.get("product_type", "DELIVERY"),
-                trade_mode=mode,
-            )
-            await db.trade_recommendations.insert_one(trade_rec.model_dump())
+    if sig.get("action") in ("BUY", "SHORT"):
+        trade_rec = TradeRecommendation(
+            stock_symbol=symbol,
+            stock_name=stock["name"],
+            sector=stock.get("sector", ""),
+            action=sig["action"],
+            quantity=sig.get("quantity", 1),
+            target_price=sig["target_price"],
+            current_price=sig["current_price"],
+            stop_loss=sig.get("stop_loss"),
+            ai_reasoning=sig.get("ai_reasoning", "")[:500],
+            confidence_score=sig["confidence_score"],
+            trade_horizon=sig.get("trade_horizon", "short_term"),
+            horizon_rationale=sig.get("horizon_rationale"),
+            key_signals=sig.get("key_signals", {}),
+            product_type=sig.get("product_type", "DELIVERY"),
+            trade_mode=mode,
+        )
+        await db.trade_recommendations.insert_one(trade_rec.model_dump())
 
     return result
 
@@ -1702,35 +1845,43 @@ async def get_upstox_status():
         return f"****{token[-6:]}"
 
     sandbox = upstox_client.sandbox
+    market_token = upstox_client.market_data_token
+    market_token_source = "analytics" if upstox_client.analytics_token else "live"
     live_token = upstox_client.live_access_token
     order_token = upstox_client.order_access_token
 
     status = {
         "order_mode": "sandbox" if sandbox else "live",
-        "market_data_token": mask(live_token) if live_token else None,
+        "market_data_token": mask(market_token) if market_token else None,
+        "market_data_source": market_token_source,
+        "live_token": mask(live_token) if live_token else None,
         "order_token": mask(order_token) if order_token else None,
-        "market_data_ok": bool(live_token),
+        "market_data_ok": bool(market_token),
         "orders_ok": bool(order_token),
+        "portfolio_ok": bool(live_token),
         "tokens_source": ".env file (never stored in database)",
-        "env_file_hint": "Update UPSTOX_ACCESS_TOKEN and UPSTOX_SANDBOX_ACCESS_TOKEN in backend/.env, then restart the server.",
+        "env_file_hint": (
+            "UPSTOX_ANALYTICS_TOKEN (1-year, market data) — set this to avoid daily token refresh. "
+            "UPSTOX_ACCESS_TOKEN (daily, orders/portfolio) — only needed for live trading and portfolio access."
+        ),
     }
 
     import httpx
 
-    # Market data connectivity — uses live token against live API (v2)
-    # This will 401 if the live token is expired, which is expected in sandbox-only setups
-    if live_token:
+    # Market data connectivity — uses analytics token (preferred) or live token
+    if market_token:
         try:
             async with httpx.AsyncClient() as client:
                 resp = await client.get(
                     "https://api.upstox.com/v2/market/status/NSE",
-                    headers={"Authorization": f"Bearer {live_token}", "Accept": "application/json"},
+                    headers={"Authorization": f"Bearer {market_token}", "Accept": "application/json"},
                     timeout=5.0,
                 )
                 if resp.status_code == 200:
                     status["market_data_connectivity"] = "ok"
                 elif resp.status_code == 401:
-                    status["market_data_connectivity"] = "token expired — regenerate UPSTOX_ACCESS_TOKEN"
+                    token_name = "UPSTOX_ANALYTICS_TOKEN" if market_token_source == "analytics" else "UPSTOX_ACCESS_TOKEN"
+                    status["market_data_connectivity"] = f"token expired — regenerate {token_name}"
                 else:
                     status["market_data_connectivity"] = f"HTTP {resp.status_code}"
         except Exception as e:

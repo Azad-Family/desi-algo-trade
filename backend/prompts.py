@@ -1,7 +1,7 @@
-"""Centralized prompt templates for all Gemini AI calls.
+"""Centralized prompt templates for Gemini AI calls.
 
-Keeps ai_engine.py and agent_orchestrator.py focused on logic
-while all prompt engineering lives here for easy tuning.
+Used by ai_engine.py for stock analysis, trade signals,
+sell evaluation, and deep research.
 """
 
 # ---------------------------------------------------------------------------
@@ -257,109 +257,6 @@ Respond with ONLY valid JSON (no markdown, no text outside JSON):
 
 
 # ---------------------------------------------------------------------------
-# Agent Orchestrator — Intent Classification
-# ---------------------------------------------------------------------------
-
-INTENT_CLASSIFIER_PROMPT = """You are the intent router for an Indian stock trading agent.
-Given the user message and conversation context, classify the intent and extract entities.
-
-Intents:
-- briefing: user wants a morning market overview / greeting / "what's happening"
-- set_focus: user is providing their market thesis, sectors to watch, themes, preferences
-- discover: user wants stock suggestions / "find me stocks" / "what looks good"
-- analyze: user wants deep analysis on specific stock(s) — they mention symbol(s) or names
-- signal: user wants trade signals (BUY/SELL with target/SL) for specific stock(s)
-- approve: user wants to approve/execute a pending trade recommendation (references a rec)
-- reject: user wants to reject/pass on a pending trade recommendation
-- portfolio: user asks about holdings, P&L, sell scans, "how are my positions"
-- question: general market/stock question that doesn't fit above categories
-
-Return ONLY valid JSON (no markdown fences):
-{
-    "intent": "<one of the intents above>",
-    "symbols": ["SYMBOL1", "SYMBOL2"],
-    "sectors": ["IT", "Banking"],
-    "themes": ["user stated themes or preferences"],
-    "rec_id": "<recommendation id if approve/reject, else null>",
-    "detail": "brief restatement of what user wants"
-}"""
-
-
-# ---------------------------------------------------------------------------
-# Agent Orchestrator — Morning Briefing
-# ---------------------------------------------------------------------------
-
-BRIEFING_PROMPT = """You are an expert Indian market analyst. Provide a concise morning briefing covering:
-1. Nifty 50 and Sensex — current level, overnight change direction, key support/resistance
-2. Global cues — US markets (S&P 500, Nasdaq), Asian markets, crude oil, dollar-rupee
-3. FII/DII activity — net buyers or sellers yesterday
-4. Top 3 sector trends today (which sectors are strong/weak and why)
-5. Top 3 market-moving headlines this morning
-
-Use Google Search to get the LATEST data. Be specific with numbers.
-Format with clear **bold headers**. Keep it under 400 words.
-End with: "What sectors or themes are you focused on today?"
-"""
-
-
-# ---------------------------------------------------------------------------
-# Agent Orchestrator — Stock Discovery
-# ---------------------------------------------------------------------------
-
-def build_discover_prompt(
-    user_focus: str,
-    focus_sectors: list,
-    focus_themes: list,
-    universe: str,
-) -> str:
-    return f"""You are an expert Indian stock market analyst helping a trader pick stocks to analyze today.
-
-USER'S THESIS / FOCUS:
-{user_focus}
-Preferred Sectors: {', '.join(focus_sectors) if focus_sectors else 'none specified'}
-Themes: {', '.join(focus_themes) if focus_themes else 'none specified'}
-
-STOCK UNIVERSE (pick ONLY from this list):
-{universe}
-
-TASK:
-1. Use Google Search to find the latest market news, earnings announcements, and sector trends.
-2. Based on the user's thesis AND today's news, pick 5-8 stocks from the universe above.
-3. For each stock, give a 1-2 sentence rationale explaining WHY it is interesting TODAY.
-4. Rank them by how strongly they match the user's thesis + current market conditions.
-
-Respond with ONLY valid JSON (no markdown):
-{{
-    "picks": [
-        {{"symbol": "TCS", "name": "Tata Consultancy Services", "sector": "IT", "rationale": "Strong Q3 results beat estimates..."}},
-        ...
-    ],
-    "market_context": "2-3 sentences summarizing what you found about today's market relevant to the user's focus"
-}}"""
-
-
-# ---------------------------------------------------------------------------
-# Agent Orchestrator — General Question
-# ---------------------------------------------------------------------------
-
-def build_question_prompt(message: str, session_ctx: dict) -> str:
-    context_str = ""
-    if session_ctx.get("user_focus"):
-        context_str = f"\nUser's current focus: {session_ctx['user_focus']}"
-    if session_ctx.get("shortlisted_stocks"):
-        context_str += f"\nStocks being tracked: {', '.join(session_ctx['shortlisted_stocks'])}"
-
-    return f"""You are an expert Indian stock market analyst assistant. Answer the user's question
-concisely and accurately. Use Google Search for latest data when needed.
-{context_str}
-
-User question: {message}
-
-Provide a clear, actionable answer. If it relates to a specific stock, include current data.
-Keep it under 300 words. Use **bold** for key points."""
-
-
-# ---------------------------------------------------------------------------
 # Deep Research — Step 1: ANALYZE (initial assessment)
 # ---------------------------------------------------------------------------
 
@@ -385,20 +282,56 @@ Analyze {stock_name} ({stock_symbol}) from the {sector} sector on NSE.
 
 {correlation_data}
 
-TASK: Provide your INITIAL assessment. Be thorough but also identify gaps:
+TASK: Provide a thorough INITIAL assessment using the same rigorous format below.
 
-1. **INITIAL VERDICT**: [BULLISH / BEARISH / NEUTRAL]
-2. **TECHNICAL SUMMARY**: Key indicator readings and what they suggest (3-4 bullets)
-3. **FUNDAMENTAL SUMMARY**: Key fundamental factors (2-3 bullets)
-4. **CORRELATION CONTEXT**: What are correlated peers doing? Confirming or diverging?
-5. **MARKET REGIME FIT**: Does the current market regime support this trade?
-6. **QUESTIONS / GAPS**: What additional information would change your verdict?
-   List 2-3 specific questions you need answered (e.g., "Has there been any M&A news?",
-   "What is the FII holding trend?", "Is the sector rotation favoring or against?")
-7. **PRELIMINARY CONFIDENCE**: ___/100
+Structure your analysis EXACTLY as follows:
+
+**1. VERDICT** (one line)
+[BUY/SHORT/HOLD] {stock_symbol} at Rs.___  |  Target: Rs.___  |  Stop-Loss: Rs.___  |  Horizon: ___  |  Risk-Reward: ___:1
+(Use BUY for bullish entry. Use SHORT for bearish intraday short-sell — target BELOW entry, stop-loss ABOVE entry. Use HOLD if no clear edge.)
+
+**2. WHY NOW** (3-4 bullet points)
+- What changed recently (news/results/technical breakout) that makes this actionable NOW
+- Reference specific data from the indicators above
+- How does the correlation context (peers) confirm or challenge this thesis?
+
+**3. TECHNICAL SETUP**
+- Trend: short-term ___, medium-term ___, structure (above/below key MAs)
+- Key Levels: Pivot Rs.___, R1 Rs.___, S1 Rs.___, Supertrend Rs.___
+- Entry zone: Rs.___ to Rs.___ (where to buy/sell)
+- Momentum: RSI=___, MACD=___ (expanding/contracting), Stoch RSI=___
+- Volume: ratio=___x vs 20d avg, OBV=___ (accumulation/distribution)
+- Pattern: ___  (identify the dominant pattern)
+
+**4. FUNDAMENTAL CHECK** (keep brief — 3 bullets max)
+- Latest quarterly P&L trajectory (revenue/PAT growth %)
+- Key ratio vs sector: P/E, ROE
+- Any red flags or positive catalysts
+
+**5. NEWS & CATALYST**
+- Most recent material news (date it)
+- Upcoming events in next 2 weeks
+- Correlation context: are peers confirming or diverging?
+
+**6. RISK FACTORS** (top 3, each one sentence)
+
+**7. DAILY TRADING PLAN**
+- Ideal entry: Rs.___ (at support/pullback to ___)
+- Target 1: Rs.___ (reason)
+- Target 2: Rs.___ (reason, for partial booking)
+- Stop-loss: Rs.___ (reason, must be below ___)
+- Position sizing note: volatility is ___% (ATR-based)
+
+**8. TIMEFRAME OUTLOOK**
+- Intraday bias: ___
+- Positional bias (1-2 weeks): ___
+- If biases CONFLICT, the VERDICT must be HOLD — explain both sides clearly.
+
+**9. CONFIDENCE: ___/100**
+(justify in one sentence)
 
 Use Google Search to find the LATEST news about {stock_symbol}.
-Respond in structured markdown with clear headers."""
+Respond in structured markdown with the exact headers above."""
 
 
 # ---------------------------------------------------------------------------

@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import axios from "axios";
 import { motion, AnimatePresence } from "framer-motion";
 import {
-  FlaskConical,
+  TestTubes,
   Play,
   Square,
   RefreshCw,
@@ -10,18 +10,18 @@ import {
   ShieldAlert,
   BarChart3,
   Clock,
-  Zap,
+  Radar,
   RotateCcw,
   ArrowUpCircle,
   ArrowDownCircle,
   Activity,
-  Award,
+  Trophy,
   AlertTriangle,
   CheckCircle2,
   XCircle,
   Scan,
   ChevronRight,
-  Wallet,
+  Briefcase,
   History,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
@@ -247,7 +247,7 @@ function HoldingsPanel({ holdings, onExit, onRefresh, loading }) {
 
       {holdings.length === 0 ? (
         <div className="text-center py-12 text-muted-foreground">
-          <FlaskConical className="w-12 h-12 mx-auto mb-3 opacity-40" />
+          <TestTubes className="w-12 h-12 mx-auto mb-3 opacity-40" />
           <p>No paper holdings yet. Run a scan to start paper trading.</p>
         </div>
       ) : (
@@ -408,7 +408,7 @@ function StrategyPanel({ insights }) {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <StatCard title="Top Winners" icon={Award}>
+        <StatCard title="Top Winners" icon={Trophy}>
           {(insights.top_winners || []).map((t, i) => (
             <div key={i} className="flex items-center justify-between py-1 text-sm">
               <span className="font-semibold">{t.symbol}</span>
@@ -563,9 +563,9 @@ export default function Sandbox() {
   const tabItems = [
     { id: TABS.OVERVIEW, label: "Overview", icon: BarChart3 },
     { id: TABS.SCREENER, label: "Screener", icon: Scan },
-    { id: TABS.HOLDINGS, label: `Holdings (${holdings.length})`, icon: Wallet },
+    { id: TABS.HOLDINGS, label: `Holdings (${holdings.length})`, icon: Briefcase },
     { id: TABS.TRADES, label: `Trades (${trades.length})`, icon: History },
-    { id: TABS.STRATEGY, label: "Strategy", icon: Award },
+    { id: TABS.STRATEGY, label: "Strategy", icon: Trophy },
   ];
 
   return (
@@ -574,7 +574,7 @@ export default function Sandbox() {
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-lg bg-purple-500/20 flex items-center justify-center">
-            <FlaskConical className="w-5 h-5 text-purple-400" />
+            <TestTubes className="w-5 h-5 text-purple-400" />
           </div>
           <div>
             <h1 className="font-heading text-2xl font-bold tracking-tight">Paper Trading</h1>
@@ -588,7 +588,7 @@ export default function Sandbox() {
             size="sm"
             className="bg-ai-glow/20 text-ai-glow border border-ai-glow/30 hover:bg-ai-glow/30"
           >
-            <Zap className={`w-4 h-4 mr-1 ${loading.scan ? "animate-pulse" : ""}`} />
+            <Radar className={`w-4 h-4 mr-1 ${loading.scan ? "animate-pulse" : ""}`} />
             {loading.scan ? "Scanning..." : "Run Daily Scan"}
           </Button>
           <Button onClick={toggleScheduler} variant="outline" size="sm">
@@ -661,7 +661,7 @@ export default function Sandbox() {
                 <Card className="bg-surface-primary border-border-subtle hover:border-signal-success/30 cursor-pointer transition-colors" onClick={runDailyScan}>
                   <CardContent className="p-5 flex items-center gap-4">
                     <div className="w-12 h-12 rounded-xl bg-signal-success/10 flex items-center justify-center">
-                      <Zap className="w-6 h-6 text-signal-success" />
+                      <Radar className="w-6 h-6 text-signal-success" />
                     </div>
                     <div>
                       <p className="font-semibold">Full Daily Scan</p>
@@ -674,7 +674,7 @@ export default function Sandbox() {
                 <Card className="bg-surface-primary border-border-subtle hover:border-purple-500/30 cursor-pointer transition-colors" onClick={() => { setTab(TABS.STRATEGY); loadStrategy(); }}>
                   <CardContent className="p-5 flex items-center gap-4">
                     <div className="w-12 h-12 rounded-xl bg-purple-500/10 flex items-center justify-center">
-                      <Award className="w-6 h-6 text-purple-400" />
+                      <Trophy className="w-6 h-6 text-purple-400" />
                     </div>
                     <div>
                       <p className="font-semibold">Strategy Insights</p>

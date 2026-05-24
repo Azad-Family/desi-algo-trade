@@ -15,6 +15,7 @@ import {
   Calendar,
   ArrowUpRight,
   ArrowDownRight,
+  ArrowLeftRight,
   ListChecks,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
@@ -37,13 +38,13 @@ const STATUS_BADGES = {
 };
 
 const actionBarColor = (action) =>
-  action === "BUY" ? "bg-signal-success" : action === "SHORT" ? "bg-orange-500" : "bg-signal-danger";
+  action === "BUY" ? "bg-signal-success" : action === "SHORT" ? "bg-orange-500" : action === "COVER" ? "bg-cyan-500" : "bg-signal-danger";
 
 const actionBadgeClass = (action) =>
-  action === "BUY" ? "badge-buy" : action === "SHORT" ? "bg-orange-500/20 text-orange-300 border-orange-500/30" : "badge-sell";
+  action === "BUY" ? "badge-buy" : action === "SHORT" ? "bg-orange-500/20 text-orange-300 border-orange-500/30" : action === "COVER" ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/30" : "badge-sell";
 
 const ActionIcon = ({ action }) =>
-  action === "BUY" ? <TrendingUp className="w-3 h-3 mr-1" /> : <TrendingDown className="w-3 h-3 mr-1" />;
+  action === "BUY" ? <TrendingUp className="w-3 h-3 mr-1" /> : action === "COVER" ? <RefreshCw className="w-3 h-3 mr-1" /> : <TrendingDown className="w-3 h-3 mr-1" />;
 
 const RecommendationRow = ({ rec, onApprove, onReject, onEdit }) => (
   <motion.tr
@@ -67,9 +68,12 @@ const RecommendationRow = ({ rec, onApprove, onReject, onEdit }) => (
           <ActionIcon action={rec.action} />
           {rec.action}
         </Badge>
-        {/* {rec.product_type === "INTRADAY" && (
-          <Badge className="text-[9px] bg-orange-500/20 text-orange-300 border-orange-500/30">INTRADAY</Badge>
-        )} */}
+        {rec.product_type === "INTRADAY" && (
+          <Badge className="text-[9px] bg-amber-500/20 text-amber-300 border-amber-500/30">INTRADAY</Badge>
+        )}
+        {rec.product_type === "DELIVERY" && (
+          <Badge className="text-[9px] bg-blue-500/20 text-blue-300 border-blue-500/30">CNC</Badge>
+        )}
       </div>
     </td>
     <td className="p-4 font-mono">{rec.quantity}</td>
@@ -167,7 +171,7 @@ const RecommendationRow = ({ rec, onApprove, onReject, onEdit }) => (
   </motion.tr>
 );
 
-const TABS = { PENDING_BUY: "pending_buy", PENDING_SHORT: "pending_short", PENDING_SELL: "pending_sell", PAIR_TRADES: "pair_trades", HISTORY: "history", TRADE_LOG: "trade_log" };
+const TABS = { PENDING_BUY: "pending_buy", PENDING_SHORT: "pending_short", PENDING_SELL: "pending_sell", PENDING_COVER: "pending_cover", PAIR_TRADES: "pair_trades", HISTORY: "history", TRADE_LOG: "trade_log" };
 
 export default function TradeQueue() {
   const [recommendations, setRecommendations] = useState([]);
@@ -225,12 +229,14 @@ export default function TradeQueue() {
   const pendingBuy = recommendations.filter((r) => r.status === "pending" && r.action === "BUY");
   const pendingShort = recommendations.filter((r) => r.status === "pending" && r.action === "SHORT");
   const pendingSell = recommendations.filter((r) => r.status === "pending" && r.action === "SELL");
-  const history = recommendations.filter((r) => r.status === "executed" || r.status === "rejected");
+  const pendingCover = recommendations.filter((r) => r.status === "pending" && r.action === "COVER");
+  const history = recommendations.filter((r) => r.status === "executed" || r.status === "rejected" || r.status === "failed");
 
   const filteredRecs =
     tab === TABS.PENDING_BUY ? pendingBuy
     : tab === TABS.PENDING_SHORT ? pendingShort
     : tab === TABS.PENDING_SELL ? pendingSell
+    : tab === TABS.PENDING_COVER ? pendingCover
     : tab === TABS.HISTORY ? history
     : [];
 
@@ -386,6 +392,18 @@ export default function TradeQueue() {
           <TrendingDown className="w-4 h-4 mr-1" />
           Pending SELL ({pendingSell.length})
         </Button>
+        {pendingCover.length > 0 && (
+          <Button
+            variant={tab === TABS.PENDING_COVER ? "default" : "outline"}
+            size="sm"
+            onClick={() => setTab(TABS.PENDING_COVER)}
+            className={tab === TABS.PENDING_COVER ? "bg-cyan-500 hover:bg-cyan-500/90" : ""}
+            data-testid="tab-pending-cover"
+          >
+            <RefreshCw className="w-4 h-4 mr-1" />
+            Pending COVER ({pendingCover.length})
+          </Button>
+        )}
         <Button
           variant={tab === TABS.PAIR_TRADES ? "default" : "outline"}
           size="sm"
@@ -393,7 +411,7 @@ export default function TradeQueue() {
           className={tab === TABS.PAIR_TRADES ? "bg-purple-500 hover:bg-purple-500/90" : ""}
           data-testid="tab-pair-trades"
         >
-          <ListChecks className="w-4 h-4 mr-1" />
+          <ArrowLeftRight className="w-4 h-4 mr-1" />
           Pairs ({pairTrades.length})
         </Button>
         <Button
@@ -422,7 +440,7 @@ export default function TradeQueue() {
           <CardContent className="p-6">
             {pairTrades.length === 0 ? (
               <div className="text-center py-16">
-                <ListChecks className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
+                <ArrowLeftRight className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
                 <p className="text-muted-foreground">No active pair trades</p>
                 <p className="text-sm text-muted-foreground mt-1">
                   Pair trades are generated from correlation analysis when two stocks diverge significantly
@@ -496,6 +514,7 @@ export default function TradeQueue() {
                       <th className="text-left p-4">Qty</th>
                       <th className="text-left p-4">Price</th>
                       <th className="text-left p-4">Total Value</th>
+                      <th className="text-left p-4">P&L</th>
                       <th className="text-left p-4">Order ID</th>
                       <th className="text-left p-4">Mode</th>
                       <th className="text-left p-4">Status</th>
@@ -524,7 +543,12 @@ export default function TradeQueue() {
                           <p className="text-xs text-muted-foreground">{trade.stock_name}</p>
                         </td>
                         <td className="p-4">
-                          <Badge className={trade.action === "BUY" ? "badge-buy" : "badge-sell"}>
+                          <Badge className={
+                            trade.action === "BUY" ? "badge-buy" :
+                            trade.action === "SHORT" ? "bg-orange-500/20 text-orange-300 border-orange-500/30" :
+                            trade.action === "COVER" ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/30" :
+                            "badge-sell"
+                          }>
                             {trade.action === "BUY" ? <ArrowUpRight className="w-3 h-3 mr-1" /> : <ArrowDownRight className="w-3 h-3 mr-1" />}
                             {trade.action}
                           </Badge>
@@ -532,6 +556,15 @@ export default function TradeQueue() {
                         <td className="p-4 font-mono">{trade.quantity}</td>
                         <td className="p-4 font-mono">₹{trade.price?.toLocaleString()}</td>
                         <td className="p-4 font-mono font-semibold">₹{trade.total_value?.toLocaleString()}</td>
+                        <td className="p-4">
+                          {trade.pnl != null ? (
+                            <span className={`font-mono font-bold ${trade.pnl >= 0 ? "text-signal-success" : "text-signal-danger"}`}>
+                              {trade.pnl >= 0 ? "+" : ""}₹{Number(trade.pnl).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">—</span>
+                          )}
+                        </td>
                         <td className="p-4">
                           <code className="text-xs bg-surface-secondary px-2 py-1 rounded">{trade.order_id || "-"}</code>
                         </td>
@@ -549,6 +582,25 @@ export default function TradeQueue() {
                         </td>
                       </motion.tr>
                     ))}
+                    {/* Running total */}
+                    {trades.some((t) => t.pnl != null) && (
+                      <tr className="border-t-2 border-border-subtle bg-surface-secondary/30">
+                        <td colSpan={6} className="p-4 text-right text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                          Total P&L
+                        </td>
+                        <td className="p-4">
+                          {(() => {
+                            const totalPnl = trades.reduce((sum, t) => sum + (t.pnl || 0), 0);
+                            return (
+                              <span className={`font-mono font-bold text-base ${totalPnl >= 0 ? "text-signal-success" : "text-signal-danger"}`}>
+                                {totalPnl >= 0 ? "+" : ""}₹{Number(totalPnl).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                              </span>
+                            );
+                          })()}
+                        </td>
+                        <td colSpan={3} />
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </ScrollArea>
@@ -566,6 +618,7 @@ export default function TradeQueue() {
                 {tab === TABS.PENDING_BUY && "No pending BUY recommendations"}
                 {tab === TABS.PENDING_SHORT && "No pending SHORT (intraday) recommendations"}
                 {tab === TABS.PENDING_SELL && "No pending SELL recommendations"}
+                {tab === TABS.PENDING_COVER && "No pending COVER (short exit) recommendations"}
                 {tab === TABS.HISTORY && "No executed or rejected trades in history"}
               </p>
               <p className="text-sm text-muted-foreground mt-1">

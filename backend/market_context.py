@@ -66,7 +66,7 @@ async def _fetch_index_quotes() -> Dict[str, Dict[str, Any]]:
                 f"{_upstox.market_quote_url}/market-quote/quotes",
                 params={"instrument_key": instrument_keys},
                 headers={
-                    "Authorization": f"Bearer {_upstox.live_access_token}",
+                    "Authorization": f"Bearer {_upstox.market_data_token}",
                     "Accept": "application/json",
                 },
                 timeout=10.0,

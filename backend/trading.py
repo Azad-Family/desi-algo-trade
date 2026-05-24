@@ -23,6 +23,9 @@ SYMBOL_OVERRIDES = {
     "TATAMOTORS": "NSE_EQ|INE1TAE01010",  # Demerged → Upstox uses "TMCV"
     "ZOMATO": "NSE_EQ|INE758T01015",      # Rebranded → Upstox uses "ETERNAL"
     "ADANIENSO": "NSE_EQ|INE931S01010",   # Upstox uses "ADANIENSOL"
+    # Index symbols used by market_context module (not equities)
+    "_IDX_NIFTY50": "NSE_INDEX|Nifty 50",
+    "_IDX_BANKNIFTY": "NSE_INDEX|Nifty Bank",
 }
 
 
@@ -35,9 +38,14 @@ class UpstoxClient:
     def __init__(self):
         self.sandbox = os.environ.get('UPSTOX_USE_SANDBOX', 'true').lower() == 'true'
 
-        # Market data APIs (quotes, historical candles) are NOT sandbox-enabled,
-        # so we always use live credentials for them.
+        # Analytics token (1-year validity, read-only) — preferred for market data
+        self.analytics_token = os.environ.get('UPSTOX_ANALYTICS_TOKEN', '')
+
+        # Standard OAuth token (daily expiry) — needed for orders, portfolio, funds
         self.live_access_token = os.environ.get('UPSTOX_ACCESS_TOKEN', '')
+
+        # Market data token: prefer analytics (long-lived) over live (daily expiry)
+        self.market_data_token = self.analytics_token or self.live_access_token
 
         # Order APIs support sandbox — use sandbox credentials when enabled.
         if self.sandbox:
@@ -49,20 +57,21 @@ class UpstoxClient:
 
         self.base_url = "https://api.upstox.com/v3"
         self.market_quote_url = "https://api.upstox.com/v2"
-        
 
         mode = "SANDBOX" if self.sandbox else "LIVE"
-        market_hint = self.live_access_token[-8:] if self.live_access_token else "MISSING"
+        mkt_source = "analytics" if self.analytics_token else "live"
+        mkt_hint = self.market_data_token[-8:] if self.market_data_token else "MISSING"
         order_hint = self.order_access_token[-8:] if self.order_access_token else "MISSING"
+        live_hint = self.live_access_token[-8:] if self.live_access_token else "MISSING"
         logger.info(
             f"Upstox client initialized — order_mode: {mode}, "
-            f"UPSTOX_USE_SANDBOX={os.environ.get('UPSTOX_USE_SANDBOX','<unset>')}, "
-            f"market_token: ...{market_hint}, order_token: ...{order_hint}"
+            f"market_data_source: {mkt_source} (...{mkt_hint}), "
+            f"live_token: ...{live_hint}, order_token: ...{order_hint}"
         )
     
     def is_configured(self) -> bool:
         """Check if Upstox credentials are configured for market data"""
-        return bool(self.live_access_token)
+        return bool(self.market_data_token)
     
     def is_market_open(self) -> Dict[str, Any]:
         """Check if NSE market is currently open
@@ -122,12 +131,15 @@ class UpstoxClient:
         await self._ensure_instrument_map()
         key = UpstoxClient._instrument_map.get(symbol)
         if not key:
+            if symbol.startswith("_IDX_"):
+                logger.warning(f"No instrument key found for index {symbol}, falling back to NSE_INDEX|{symbol}")
+                return f"NSE_INDEX|{symbol}"
             logger.warning(f"No instrument key found for {symbol}, falling back to NSE_EQ|{symbol}")
             return f"NSE_EQ|{symbol}"
         return key
 
     async def get_market_quote(self, symbol: str) -> Optional[Dict[str, Any]]:
-        """Get real-time market quote for a stock (always uses live token)"""
+        """Get real-time market quote for a stock"""
         if not self.is_configured():
             return None
         
@@ -135,7 +147,7 @@ class UpstoxClient:
             instrument_key = await self.resolve_instrument_key(symbol)
             async with httpx.AsyncClient() as client:
                 headers = {
-                    "Authorization": f"Bearer {self.live_access_token}",
+                    "Authorization": f"Bearer {self.market_data_token}",
                     "Accept": "application/json"
                 }
                 response = await client.get(
@@ -211,7 +223,7 @@ class UpstoxClient:
         try:
             async with httpx.AsyncClient() as client:
                 headers = {
-                    "Authorization": f"Bearer {self.live_access_token}",
+                    "Authorization": f"Bearer {self.market_data_token}",
                     "Accept": "application/json"
                 }
                 
@@ -291,7 +303,7 @@ class UpstoxClient:
             url = f"{self.base_url}/historical-candle/{encoded_key}/{unit}/{interval}/{to_date}/{from_date}"
             async with httpx.AsyncClient() as client:
                 headers = {
-                    "Authorization": f"Bearer {self.live_access_token}",
+                    "Authorization": f"Bearer {self.market_data_token}",
                     "Accept": "application/json"
                 }
                 response = await client.get(url, headers=headers, timeout=10.0)
