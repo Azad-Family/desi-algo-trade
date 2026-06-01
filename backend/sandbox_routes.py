@@ -1,7 +1,7 @@
 """API routes for sandbox trading, screener, and scheduler."""
 import logging
 from fastapi import APIRouter, HTTPException
-from database import db
+from repositories import repos
 from screener import screen_all_stocks
 from sandbox import (
     get_or_create_account,
@@ -44,9 +44,7 @@ async def run_screener(min_score: float = 25.0):
 @sandbox_router.get("/screener/latest")
 async def get_latest_screener():
     """Get the most recent screener results."""
-    result = await db.screener_results.find_one(
-        {}, {"_id": 0}, sort=[("scan_time", -1)]
-    )
+    result = await repos.screener_results.get_latest()
     if not result:
         return {"message": "No screener results yet. Run a scan first."}
     return result
@@ -73,7 +71,7 @@ async def reset_sandbox_account():
 @sandbox_router.get("/holdings")
 async def get_sandbox_holdings():
     """Get all current sandbox holdings."""
-    holdings = await db.sandbox_holdings.find({}, {"_id": 0}).to_list(100)
+    holdings = await repos.sandbox_holdings.get_all()
     return holdings
 
 
@@ -116,9 +114,7 @@ async def trigger_exit_check():
 @sandbox_router.get("/trades")
 async def get_sandbox_trades(limit: int = 50):
     """Get sandbox trade history (completed trades)."""
-    trades = await db.sandbox_trades.find(
-        {}, {"_id": 0}
-    ).sort("exited_at", -1).to_list(limit)
+    trades = await repos.sandbox_trades.get_all(limit)
     return trades
 
 
@@ -136,7 +132,7 @@ async def get_sandbox_strategy():
 @sandbox_router.get("/scheduler/status")
 async def get_scheduler_status():
     """Get scheduler status and config."""
-    config = await db.scheduler_config.find_one({"id": "scheduler_config"}, {"_id": 0})
+    config = await repos.scheduler_config.get()
     return {
         "running": is_scheduler_running(),
         "config": config or {},
@@ -171,11 +167,7 @@ async def update_scheduler_config(
         "min_screener_score": min_screener_score,
         "scan_time": scan_time,
     }
-    await db.scheduler_config.update_one(
-        {"id": "scheduler_config"},
-        {"$set": update},
-        upsert=True,
-    )
+    await repos.scheduler_config.upsert(update)
     return {"message": "Config updated", **update}
 
 
@@ -193,7 +185,5 @@ async def run_scan_now():
 @sandbox_router.get("/scheduler/logs")
 async def get_scheduler_logs(limit: int = 20):
     """Get recent scheduler run logs."""
-    logs = await db.scheduler_logs.find(
-        {}, {"_id": 0}
-    ).sort("started_at", -1).to_list(limit)
+    logs = await repos.scheduler_logs.get_many(limit)
     return logs

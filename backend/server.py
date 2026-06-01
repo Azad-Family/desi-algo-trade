@@ -10,12 +10,18 @@ This is the entry point for the application. It orchestrates all the modules:
 - routes: all API endpoints
 """
 import logging
-import os
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
-from database import db, close_db
-from routes import api_router
+from config import settings as app_settings
+from database import init_db, close_db
+from repositories import repos
+from trading import UpstoxClient
+from api.routes_stocks import router as stocks_router
+from api.routes_analysis import router as analysis_router
+from api.routes_portfolio import router as portfolio_router
+from api.routes_settings import router as settings_router
+from api.routes_auth import router as auth_router
 from agent_routes import agent_router
 from sandbox_routes import sandbox_router
 from stock_init import initialize_stocks, get_stock_count
@@ -53,8 +59,15 @@ async def startup_event():
     On subsequent boots: skips this entire block (count > 0)
     """
     try:
+        # Expose singletons on app.state for dependency injection
+        app.state.settings = app_settings
+        app.state.repos = repos
+        app.state.upstox_client = UpstoxClient()
+
+        await init_db()
+
         stock_count = await get_stock_count()
-        
+
         if stock_count == 0:
             # Only on FIRST startup (empty database)
             logger.info("Stock database is empty. Initializing with predefined stocks...")
@@ -64,13 +77,19 @@ async def startup_event():
             logger.info(f"✓ Stock database ready: {stock_count} stocks available")
 
         # Restore user's preferred Gemini model from DB
-        settings = await db.settings.find_one({"id": "main_settings"}, {"_id": 0})
-        if settings and settings.get("gemini_model"):
-            set_preferred_model(settings["gemini_model"])
-            logger.info(f"✓ Gemini model preference loaded: {settings['gemini_model']}")
+        db_settings = await repos.settings.get()
+        if db_settings and db_settings.get("gemini_model"):
+            set_preferred_model(db_settings["gemini_model"])
+            logger.info(f"✓ Gemini model preference loaded: {db_settings['gemini_model']}")
+
+        # Restore persisted Upstox live token if env var is absent
+        upstox_client = app.state.upstox_client
+        if not upstox_client.live_access_token and db_settings and db_settings.get("upstox_live_token"):
+            upstox_client.set_live_token(db_settings["upstox_live_token"])
+            logger.info("✓ Upstox live token restored from database")
 
         # Auto-start sandbox scheduler (daily scan + intraday monitor)
-        scheduler_config = await db.scheduler_config.find_one({"id": "scheduler_config"}, {"_id": 0})
+        scheduler_config = await repos.scheduler_config.get()
         should_start = not scheduler_config or scheduler_config.get("enabled", True)
         if should_start and not is_scheduler_running():
             await start_scheduler()
@@ -92,13 +111,17 @@ async def shutdown_event():
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
-    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
+    allow_origins=app_settings.cors_origins_list,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 # ============ ROUTERS ============
-app.include_router(api_router)
+app.include_router(stocks_router)
+app.include_router(analysis_router)
+app.include_router(portfolio_router)
+app.include_router(settings_router)
+app.include_router(auth_router)
 app.include_router(agent_router)
 app.include_router(sandbox_router)
 

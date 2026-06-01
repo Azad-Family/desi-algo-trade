@@ -7,7 +7,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from database import db
+from repositories import repos
 from models import AgentSession
 from agent_orchestrator import process_message
 
@@ -31,32 +31,23 @@ async def _get_or_create_session(session_id: Optional[str] = None) -> dict:
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
     if session_id:
-        doc = await db.agent_sessions.find_one({"session_id": session_id}, {"_id": 0})
+        doc = await repos.agent_sessions.get_by_id(session_id)
         if doc:
             return doc
 
-    doc = await db.agent_sessions.find_one(
-        {"date": today},
-        {"_id": 0},
-        sort=[("created_at", -1)],
-    )
+    doc = await repos.agent_sessions.get_latest_today(today)
     if doc:
         return doc
 
     session = AgentSession(date=today)
     session_dict = session.model_dump()
-    await db.agent_sessions.insert_one(session_dict)
+    await repos.agent_sessions.insert(session_dict)
     return session_dict
 
 
 async def _persist_session(session: dict):
-    """Save session back to MongoDB."""
     session["updated_at"] = datetime.now(timezone.utc).isoformat()
-    await db.agent_sessions.replace_one(
-        {"session_id": session["session_id"]},
-        {k: v for k, v in session.items() if k != "_id"},
-        upsert=True,
-    )
+    await repos.agent_sessions.replace(session["session_id"], session)
 
 
 @agent_router.post("/message")
@@ -89,23 +80,18 @@ async def send_message(body: UserMessage):
 async def get_current_session():
     """Get today's active session with full message history."""
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    doc = await db.agent_sessions.find_one(
-        {"date": today}, {"_id": 0}, sort=[("created_at", -1)]
-    )
+    doc = await repos.agent_sessions.get_latest_today(today)
     if not doc:
         session = AgentSession(date=today)
         doc = session.model_dump()
-        await db.agent_sessions.insert_one(doc)
+        await repos.agent_sessions.insert(doc)
     return doc
 
 
 @agent_router.get("/sessions")
 async def list_sessions(limit: int = 30):
     """List past agent sessions (most recent first)."""
-    sessions = await db.agent_sessions.find(
-        {},
-        {"_id": 0, "session_id": 1, "date": 1, "created_at": 1, "updated_at": 1, "context": 1},
-    ).sort("created_at", -1).to_list(limit)
+    sessions = await repos.agent_sessions.get_many(limit)
 
     result = []
     for s in sessions:
@@ -128,7 +114,7 @@ async def create_new_session():
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     session = AgentSession(date=today)
     doc = session.model_dump()
-    await db.agent_sessions.insert_one(doc)
+    await repos.agent_sessions.insert(doc)
     return doc
 
 
@@ -138,10 +124,7 @@ async def get_agent_status():
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     today_iso_prefix = today + "T"
 
-    # 1. Orchestrator – today's session info
-    session = await db.agent_sessions.find_one(
-        {"date": today}, {"_id": 0}, sort=[("created_at", -1)]
-    )
+    session = await repos.agent_sessions.get_latest_today(today)
     orchestrator = {
         "messages_today": len(session.get("messages", [])) if session else 0,
         "focus": session.get("context", {}).get("user_focus", "") if session else "",
@@ -150,37 +133,14 @@ async def get_agent_status():
         "analyzed": session.get("context", {}).get("analyzed_stocks", []) if session else [],
     }
 
-    # 2. Stock Analyst – recent analyses
-    analyses_today = await db.analysis_history.count_documents(
-        {"created_at": {"$gte": today_iso_prefix}}
-    )
-    recent_analyses = await db.analysis_history.find(
-        {},
-        {"_id": 0, "stock_symbol": 1, "confidence_score": 1, "trade_horizon": 1,
-         "source": 1, "created_at": 1, "analysis_type": 1},
-    ).sort("created_at", -1).to_list(8)
+    analyses_today = await repos.analysis_history.count_since(today_iso_prefix)
+    recent_analyses = await repos.analysis_history.get_recent_summary(8)
 
-    # 3. Buy Signal Agent – recent BUY recommendations
-    pending_buys = await db.trade_recommendations.count_documents(
-        {"action": "BUY", "status": "pending"}
-    )
-    recent_buys = await db.trade_recommendations.find(
-        {"action": "BUY"},
-        {"_id": 0, "stock_symbol": 1, "stock_name": 1, "status": 1,
-         "confidence_score": 1, "current_price": 1, "target_price": 1,
-         "quantity": 1, "created_at": 1},
-    ).sort("created_at", -1).to_list(8)
+    pending_buys = await repos.trade_recommendations.count({"action": "BUY", "status": "pending"})
+    recent_buys = await repos.trade_recommendations.get_many({"action": "BUY"}, limit=8)
 
-    # 4. Sell Signal Agent – recent SELL recommendations
-    pending_sells = await db.trade_recommendations.count_documents(
-        {"action": "SELL", "status": "pending"}
-    )
-    recent_sells = await db.trade_recommendations.find(
-        {"action": "SELL"},
-        {"_id": 0, "stock_symbol": 1, "stock_name": 1, "status": 1,
-         "confidence_score": 1, "current_price": 1, "target_price": 1,
-         "quantity": 1, "created_at": 1},
-    ).sort("created_at", -1).to_list(8)
+    pending_sells = await repos.trade_recommendations.count({"action": "SELL", "status": "pending"})
+    recent_sells = await repos.trade_recommendations.get_many({"action": "SELL"}, limit=8)
 
     return {
         "orchestrator": orchestrator,

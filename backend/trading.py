@@ -60,6 +60,13 @@ class UpstoxClient:
             f"market_token: ...{market_hint}, order_token: ...{order_hint}"
         )
     
+    def set_live_token(self, token: str) -> None:
+        """Update the live access token at runtime (no restart needed)."""
+        self.live_access_token = token
+        if not self.sandbox:
+            self.order_access_token = token
+        logger.info("Upstox live_access_token updated at runtime")
+
     def is_configured(self) -> bool:
         """Check if Upstox credentials are configured for market data"""
         return bool(self.live_access_token)

@@ -1,10 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import axios from "axios";
 import { motion } from "framer-motion";
-import { 
-  Settings as SettingsIcon, 
-  Key, 
-  Shield, 
+import {
+  Settings as SettingsIcon,
+  Key,
+  Shield,
   Bell,
   Save,
   AlertTriangle,
@@ -16,6 +16,8 @@ import {
   Info,
   Brain,
   Zap,
+  LogIn,
+  CheckCircle,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "../components/ui/card";
 import { Button } from "../components/ui/button";
@@ -40,6 +42,11 @@ export default function Settings() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [checkingUpstox, setCheckingUpstox] = useState(false);
+  const [oauthStatus, setOauthStatus] = useState("idle"); // idle | pending | complete | error
+  const [oauthUser, setOauthUser] = useState(null);
+  const [oauthError, setOauthError] = useState(null);
+  const [loginUrl, setLoginUrl] = useState(null);
+  const pollRef = useRef(null);
 
   useEffect(() => {
     Promise.all([fetchSettings(), fetchUpstoxStatus(), fetchModels()]).finally(() => setLoading(false));
@@ -106,6 +113,57 @@ export default function Settings() {
     setSettings(prev => ({ ...prev, [field]: value }));
   };
 
+  const stopPolling = () => {
+    if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  };
+
+  const startPolling = () => {
+    stopPolling();
+    pollRef.current = setInterval(async () => {
+      try {
+        const res = await axios.get(`${API}/auth/upstox/oauth-status`);
+        const { status, user_name, user_id, error } = res.data;
+        setOauthStatus(status);
+        if (status === "complete") {
+          setOauthUser({ user_name, user_id });
+          toast.success(`Logged in as ${user_name || user_id}`);
+          stopPolling();
+          fetchUpstoxStatus();
+        } else if (status === "error") {
+          setOauthError(error);
+          toast.error(error || "OAuth flow failed");
+          stopPolling();
+        }
+      } catch (_) {
+        // silently ignore poll errors
+      }
+    }, 2000);
+  };
+
+  const handleStartOAuth = async () => {
+    setOauthStatus("pending");
+    setOauthUser(null);
+    setOauthError(null);
+    setLoginUrl(null);
+    try {
+      const res = await axios.post(`${API}/auth/upstox/start-oauth`);
+      setLoginUrl(res.data.login_url);
+      window.open(res.data.login_url, "_blank");
+      startPolling();
+    } catch (error) {
+      const detail = error.response?.data?.detail || "Failed to start OAuth flow";
+      setOauthStatus("error");
+      setOauthError(detail);
+      toast.error(detail);
+    }
+  };
+
+  // Clean up poller on unmount
+  useEffect(() => () => stopPolling(), []);
+
   if (loading) {
     return (
       <div className="flex items-center justify-center h-[80vh]">
@@ -139,7 +197,7 @@ export default function Settings() {
               </div>
               <div>
                 <CardTitle className="font-heading text-xl">Upstox Connection</CardTitle>
-                <CardDescription>Token status and connectivity (read-only)</CardDescription>
+                <CardDescription>Token status, connectivity, and token request</CardDescription>
               </div>
             </div>
             <Button
@@ -197,20 +255,67 @@ export default function Settings() {
 
               <Separator />
 
-              {/* How to update tokens */}
-              <div className="p-4 bg-surface-secondary rounded-lg space-y-2">
-                <p className="text-sm font-medium text-foreground">How to update tokens</p>
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  Tokens are loaded from the <code className="px-1 py-0.5 bg-surface-primary rounded text-xs font-mono">backend/.env</code> file.
-                  Edit <code className="px-1 py-0.5 bg-surface-primary rounded text-xs font-mono">UPSTOX_ACCESS_TOKEN</code>{" "}
-                  (live) or <code className="px-1 py-0.5 bg-surface-primary rounded text-xs font-mono">UPSTOX_SANDBOX_ACCESS_TOKEN</code>{" "}
-                  (sandbox), then restart the backend server.
-                </p>
+              {/* Automated OAuth2 Flow */}
+              <div className="space-y-3">
+                <div>
+                  <p className="text-sm font-medium text-foreground">Get Access Token</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    One click — login, approve, done. No copy-pasting needed.
+                  </p>
+                </div>
+
+                <Button
+                  onClick={handleStartOAuth}
+                  disabled={oauthStatus === "pending"}
+                  size="sm"
+                  className="bg-signal-warning text-black hover:bg-signal-warning/80"
+                >
+                  {oauthStatus === "pending" ? (
+                    <div className="spinner w-4 h-4 mr-2" />
+                  ) : (
+                    <LogIn className="w-4 h-4 mr-2" />
+                  )}
+                  {oauthStatus === "pending" ? "Waiting for approval…" : "Login with Upstox"}
+                </Button>
+
+                {/* Pending state */}
+                {oauthStatus === "pending" && loginUrl && (
+                  <div className="p-3 bg-surface-secondary rounded-lg text-xs text-muted-foreground space-y-1">
+                    <p>A login tab was opened. Approve in the Upstox app — this page will update automatically.</p>
+                    <button
+                      onClick={() => window.open(loginUrl, "_blank")}
+                      className="text-signal-warning hover:underline"
+                    >
+                      Reopen login tab
+                    </button>
+                  </div>
+                )}
+
+                {/* Success */}
+                {oauthStatus === "complete" && oauthUser && (
+                  <div className="p-3 bg-signal-success/10 border border-signal-success/20 rounded-lg text-xs">
+                    <p className="font-medium text-signal-success flex items-center gap-1.5">
+                      <CheckCircle className="w-3.5 h-3.5" />
+                      Token applied — logged in as{" "}
+                      <span className="font-mono">{oauthUser.user_name || oauthUser.user_id}</span>
+                    </p>
+                  </div>
+                )}
+
+                {/* Error */}
+                {oauthStatus === "error" && oauthError && (
+                  <div className="p-3 bg-signal-danger/10 border border-signal-danger/20 rounded-lg text-xs">
+                    <p className="font-medium text-signal-danger flex items-center gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5" /> {oauthError}
+                    </p>
+                  </div>
+                )}
+
                 <a
                   href="https://account.upstox.com/developer/apps"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-xs text-signal-warning hover:underline mt-1"
+                  className="inline-flex items-center gap-1 text-xs text-signal-warning hover:underline"
                 >
                   Open Upstox Developer Portal <ExternalLink className="w-3 h-3" />
                 </a>

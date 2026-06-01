@@ -8,9 +8,14 @@ motor==3.3.1
 pymongo==4.5.0
 dnspython==2.8.0
 
+# PostgreSQL (optional — set DB_BACKEND=postgres in .env to use)
+sqlalchemy[asyncio]==2.0.36
+asyncpg==0.30.0
+
 # Data validation
 pydantic==2.12.5
 pydantic-core==2.41.5
+pydantic-settings==2.7.0
 
 # Configuration
 python-dotenv==1.2.1

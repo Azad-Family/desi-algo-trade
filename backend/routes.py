@@ -19,7 +19,7 @@ from ai_engine import (
 from trading import UpstoxClient, SYMBOL_OVERRIDES
 from indicators import compute_indicators, format_indicators_for_prompt, format_technical_numbers_for_ai
 from stock_init import initialize_stocks
-from database import db
+from repositories import repos
 from candle_cache import get_candles as get_candles_cached
 
 logger = logging.getLogger(__name__)
@@ -42,7 +42,7 @@ async def _get_technical_data(symbol: str) -> tuple:
     On failure returns ("", None).
     """
     try:
-        candles = await get_candles_cached(symbol, db, upstox_client)
+        candles = await get_candles_cached(symbol, repos, upstox_client)
         if candles:
             indicators = compute_indicators(candles)
             if indicators:
@@ -78,7 +78,7 @@ async def _get_technical_data(symbol: str) -> tuple:
 
 async def _get_risk_settings() -> tuple:
     """Load max_trade_value and risk_per_trade_percent from settings."""
-    settings = await db.settings.find_one({"id": "main_settings"}, {"_id": 0})
+    settings = await repos.settings.get()
     if settings:
         return (
             settings.get("max_trade_value", 100000.0),
@@ -98,8 +98,8 @@ async def root():
 async def health_check():
     """Health check endpoint"""
     try:
-        await db.command("ping")
-        stock_count = await db.stocks.count_documents({})
+        await repos.ping()
+        stock_count = await repos.stocks.count()
         return {
             "status": "healthy",
             "database": "connected",
@@ -115,7 +115,7 @@ async def health_check():
 async def get_stocks():
     """Get all stocks in the universe"""
     try:
-        stocks = await db.stocks.find({}, {"_id": 0}).to_list(500)
+        stocks = await repos.stocks.get_all()
         if not stocks:
             raise HTTPException(status_code=404, detail="No stocks found. Please initialize the stock universe.")
         return stocks
@@ -129,19 +129,14 @@ async def get_stocks():
 @api_router.get("/stocks/sector/{sector}")
 async def get_stocks_by_sector(sector: str):
     """Get stocks filtered by sector"""
-    stocks = await db.stocks.find({"sector": sector}, {"_id": 0}).to_list(500)
+    stocks = await repos.stocks.get_by_sector(sector)
     return stocks
 
 
 @api_router.get("/stocks/sectors")
 async def get_sectors():
     """Get all unique sectors with stock counts"""
-    pipeline = [
-        {"$group": {"_id": "$sector", "count": {"$sum": 1}}},
-        {"$sort": {"count": -1}}
-    ]
-    sectors = await db.stocks.aggregate(pipeline).to_list(20)
-    return [{"sector": s["_id"], "count": s["count"]} for s in sectors]
+    return await repos.stocks.get_sectors_summary()
 
 
 @api_router.post("/stocks/initialize")
@@ -158,7 +153,7 @@ async def initialize_stock_universe():
 @api_router.get("/stocks/{symbol}")
 async def get_stock(symbol: str):
     """Get a specific stock by symbol"""
-    stock = await db.stocks.find_one({"symbol": symbol.upper()}, {"_id": 0})
+    stock = await repos.stocks.get_by_symbol(symbol.upper())
     if not stock:
         raise HTTPException(status_code=404, detail="Stock not found")
     return stock
@@ -244,7 +239,7 @@ async def refresh_stock_prices():
     try:
         logger.info("📍 /api/stocks/refresh endpoint called")
         # Get all stock symbols
-        stocks = await db.stocks.find({}, {"symbol": 1}).to_list(500)
+        stocks = await repos.stocks.get_all_symbols()
         symbols = [s["symbol"] for s in stocks]
         logger.info(f"📦 Found {len(symbols)} stocks in database")
         
@@ -271,31 +266,26 @@ async def refresh_stock_prices():
                 net_change = price_data.get("net_change", 0)
                 change_percent = price_data.get("change_percent", 0)
                 
-                update_result = await db.stocks.update_one(
-                    {"symbol": symbol},
-                    {
-                        "$set": {
-                            "current_price": float(ltp) if ltp else 0.0,
-                            "change_percent": float(change_percent) if change_percent else 0.0,
-                            "updated_at": datetime.now(timezone.utc).isoformat()
-                        }
-                    }
-                )
-                
-                if update_result.modified_count > 0:
+                n = await repos.stocks.update_fields(symbol, {
+                    "current_price": float(ltp) if ltp else 0.0,
+                    "change_percent": float(change_percent) if change_percent else 0.0,
+                    "updated_at": datetime.now(timezone.utc).isoformat()
+                })
+
+                if n > 0:
                     updated_count += 1
         
         # Also update portfolio holdings with the latest prices (current mode only)
         portfolio_updated = 0
         current_mode = _current_trade_mode()
-        holdings = await db.portfolio.find({"trade_mode": current_mode}, {"_id": 0}).to_list(100)
+        holdings = await repos.portfolio.get_many(current_mode)
         for h in holdings:
             sym = h["stock_symbol"]
             price_data = quotes.get(sym, {})
             ltp = float(price_data.get("ltp", 0)) if price_data else 0
 
             if not ltp:
-                stock_doc = await db.stocks.find_one({"symbol": sym}, {"_id": 0})
+                stock_doc = await repos.stocks.get_by_symbol(sym)
                 if stock_doc:
                     ltp = stock_doc.get("current_price", 0)
 
@@ -305,16 +295,13 @@ async def refresh_stock_prices():
                 current_val = qty * ltp
                 pnl = current_val - invested
                 pnl_pct = (pnl / invested * 100) if invested > 0 else 0.0
-                await db.portfolio.update_one(
-                    {"stock_symbol": sym, "trade_mode": current_mode},
-                    {"$set": {
-                        "current_price": ltp,
-                        "current_value": round(current_val, 2),
-                        "pnl": round(pnl, 2),
-                        "pnl_percent": round(pnl_pct, 2),
-                        "updated_at": datetime.now(timezone.utc).isoformat(),
-                    }}
-                )
+                await repos.portfolio.update(sym, current_mode, {
+                    "current_price": ltp,
+                    "current_value": round(current_val, 2),
+                    "pnl": round(pnl, 2),
+                    "pnl_percent": round(pnl_pct, 2),
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                })
                 portfolio_updated += 1
 
         logger.info(f"Updated prices for {updated_count}/{len(symbols)} stocks, {portfolio_updated} portfolio holdings")
@@ -340,7 +327,7 @@ async def analyze_stock(request: AIAnalysisRequest):
     - Stock IN portfolio → EXIT mode (SELL signal only)
     """
     symbol = request.stock_symbol.upper()
-    stock = await db.stocks.find_one({"symbol": symbol}, {"_id": 0})
+    stock = await repos.stocks.get_by_symbol(symbol)
     if not stock:
         raise HTTPException(status_code=404, detail="Stock not found")
 
@@ -371,9 +358,9 @@ async def analyze_stock(request: AIAnalysisRequest):
                     break
         except Exception as e:
             logger.warning(f"Could not check Upstox holdings for {symbol}: {e}")
-            holding = await db.portfolio.find_one({"stock_symbol": symbol, "trade_mode": trade_mode}, {"_id": 0})
+            holding = await repos.portfolio.get_one(symbol, trade_mode)
     else:
-        holding = await db.portfolio.find_one({"stock_symbol": symbol, "trade_mode": trade_mode}, {"_id": 0})
+        holding = await repos.portfolio.get_one(symbol, trade_mode)
 
     mode = "exit" if holding else "entry"
 
@@ -401,7 +388,7 @@ async def analyze_stock(request: AIAnalysisRequest):
             "source": "research_page",
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
-        await db.analysis_history.insert_one(analysis_doc)
+        await repos.analysis_history.insert(analysis_doc)
 
         # Auto-generate trade signal
         signal_generated = None
@@ -435,7 +422,7 @@ async def analyze_stock(request: AIAnalysisRequest):
                     product_type="DELIVERY",
                     trade_mode=trade_mode,
                 )
-                await db.trade_recommendations.insert_one(trade_rec.model_dump())
+                await repos.trade_recommendations.insert(trade_rec.model_dump())
                 signal_generated = {"action": "SELL", "id": trade_rec.id}
         elif not holding and effective_action in ("BUY", "SHORT"):
             # ENTRY: BUY (delivery) or SHORT (intraday)
@@ -465,7 +452,7 @@ async def analyze_stock(request: AIAnalysisRequest):
                     product_type=rec.get("product_type", "DELIVERY"),
                     trade_mode=trade_mode,
                 )
-                await db.trade_recommendations.insert_one(trade_rec.model_dump())
+                await repos.trade_recommendations.insert(trade_rec.model_dump())
                 signal_generated = {"action": rec["action"], "id": trade_rec.id}
 
         return AIAnalysisResponse(
@@ -487,11 +474,7 @@ async def analyze_stock(request: AIAnalysisRequest):
 @api_router.get("/ai/analysis/latest/{symbol}")
 async def get_latest_analysis(symbol: str):
     """Get the most recent AI analysis for a stock"""
-    doc = await db.analysis_history.find_one(
-        {"stock_symbol": symbol.upper()},
-        {"_id": 0},
-        sort=[("created_at", -1)]
-    )
+    doc = await repos.analysis_history.get_latest(symbol.upper())
     if not doc:
         return None
     return doc
@@ -500,11 +483,7 @@ async def get_latest_analysis(symbol: str):
 @api_router.get("/ai/analysis/latest")
 async def get_latest_analysis_any():
     """Get the most recent AI analysis across all stocks"""
-    doc = await db.analysis_history.find_one(
-        {},
-        {"_id": 0},
-        sort=[("created_at", -1)]
-    )
+    doc = await repos.analysis_history.get_latest()
     if not doc:
         return None
     return doc
@@ -513,17 +492,14 @@ async def get_latest_analysis_any():
 @api_router.get("/ai/analysis/history")
 async def get_analysis_history(limit: int = 20):
     """Return the most recent analyses across all stocks."""
-    docs = await db.analysis_history.find(
-        {},
-        {"_id": 0, "analysis": 0},
-    ).sort("created_at", -1).to_list(limit)
+    docs = await repos.analysis_history.get_many(limit)
     return docs
 
 
 @api_router.post("/ai/generate-recommendation/{symbol}")
 async def generate_recommendation(symbol: str):
     """Generate an AI trade recommendation for a stock with real data"""
-    stock = await db.stocks.find_one({"symbol": symbol.upper()}, {"_id": 0})
+    stock = await repos.stocks.get_by_symbol(symbol.upper())
     if not stock:
         raise HTTPException(status_code=404, detail="Stock not found")
     
@@ -561,7 +537,7 @@ async def generate_recommendation(symbol: str):
             trade_mode=_current_trade_mode(),
         )
         
-        await db.trade_recommendations.insert_one(trade_rec.model_dump())
+        await repos.trade_recommendations.insert(trade_rec.model_dump())
         return trade_rec
     except HTTPException:
         raise
@@ -589,8 +565,7 @@ async def scan_all_stocks():
 
     mode = _current_trade_mode()
 
-    delete_result = await db.trade_recommendations.delete_many({"status": "pending", "trade_mode": mode})
-    deleted_count = delete_result.deleted_count
+    deleted_count = await repos.trade_recommendations.delete_many({"status": "pending", "trade_mode": mode})
     logger.info(f"Scan All [{mode}]: deleted {deleted_count} pending recommendations")
 
     # Phase 1: fast technical screening of all stocks
@@ -611,7 +586,7 @@ async def scan_all_stocks():
 
     stocks_map = {
         s["symbol"]: s
-        for s in await db.stocks.find({}, {"_id": 0}).to_list(500)
+        for s in await repos.stocks.get_all()
     }
 
     max_val, risk_pct = await _get_risk_settings()
@@ -657,7 +632,7 @@ async def scan_all_stocks():
                 "source": "scan_all",
                 "created_at": scan_time,
             }
-            await db.analysis_history.insert_one(analysis_doc)
+            await repos.analysis_history.insert(analysis_doc)
 
             if recommendation and recommendation["action"] in ("BUY", "SHORT"):
                 trade_rec = TradeRecommendation(
@@ -677,7 +652,7 @@ async def scan_all_stocks():
                     product_type=recommendation.get("product_type", "DELIVERY"),
                     trade_mode=mode,
                 )
-                await db.trade_recommendations.insert_one(trade_rec.model_dump())
+                await repos.trade_recommendations.insert(trade_rec.model_dump())
                 generated += 1
 
             await asyncio.sleep(2)
@@ -709,7 +684,7 @@ async def get_recommendations(status: Optional[str] = None, action: Optional[str
         query["status"] = status
     if action and action.upper() in ("BUY", "SELL", "SHORT"):
         query["action"] = action.upper()
-    recommendations = await db.trade_recommendations.find(query, {"_id": 0}).sort("created_at", -1).to_list(200)
+    recommendations = await repos.trade_recommendations.get_many(query, limit=200)
     return recommendations
 
 
@@ -720,7 +695,7 @@ async def get_pending_recommendations(action: Optional[str] = None):
     query = {"status": "pending", "trade_mode": mode}
     if action and action.upper() in ("BUY", "SELL", "SHORT"):
         query["action"] = action.upper()
-    recommendations = await db.trade_recommendations.find(query, {"_id": 0}).sort("created_at", -1).to_list(100)
+    recommendations = await repos.trade_recommendations.get_many(query, limit=100)
     return recommendations
 
 
@@ -728,7 +703,7 @@ async def get_pending_recommendations(action: Optional[str] = None):
 async def approve_recommendation(rec_id: str, approval: TradeApproval):
     """Approve or reject a trade recommendation"""
     try:
-        rec = await db.trade_recommendations.find_one({"id": rec_id}, {"_id": 0})
+        rec = await repos.trade_recommendations.get_one(rec_id)
         if not rec:
             raise HTTPException(status_code=404, detail="Recommendation not found")
         
@@ -746,10 +721,7 @@ async def approve_recommendation(rec_id: str, approval: TradeApproval):
         if approval.modified_price:
             update_data["target_price"] = approval.modified_price
         
-        await db.trade_recommendations.update_one(
-            {"id": rec_id},
-            {"$set": update_data}
-        )
+        await repos.trade_recommendations.update(rec_id, update_data)
         
         # If approved, execute the trade
         if approval.approved:
@@ -789,15 +761,12 @@ async def approve_recommendation(rec_id: str, approval: TradeApproval):
             
             trade_mode = order_result.get("trade_mode", "simulated")
             
-            await db.trade_recommendations.update_one(
-                {"id": rec_id},
-                {"$set": {
-                    "status": "executed",
-                    "trade_mode": trade_mode,
-                    "executed_at": datetime.now(timezone.utc).isoformat(),
-                    "executed_price": price
-                }}
-            )
+            await repos.trade_recommendations.update(rec_id, {
+                "status": "executed",
+                "trade_mode": trade_mode,
+                "executed_at": datetime.now(timezone.utc).isoformat(),
+                "executed_price": price,
+            })
             
             trade_history = TradeHistory(
                 stock_symbol=rec["stock_symbol"],
@@ -811,11 +780,11 @@ async def approve_recommendation(rec_id: str, approval: TradeApproval):
                 order_id=order_result.get("order_id"),
                 ai_recommendation_id=rec_id
             )
-            await db.trade_history.insert_one(trade_history.model_dump())
+            await repos.trade_history.insert(trade_history.model_dump())
             
             sector = rec.get("sector", "")
             if not sector:
-                stock_doc = await db.stocks.find_one({"symbol": rec["stock_symbol"]}, {"sector": 1})
+                stock_doc = await repos.stocks.get_by_symbol(rec["stock_symbol"])
                 sector = stock_doc.get("sector", "Unknown") if stock_doc else "Unknown"
 
             await update_portfolio(
@@ -828,7 +797,7 @@ async def approve_recommendation(rec_id: str, approval: TradeApproval):
                 recommendation_id=rec_id,
             )
         
-        updated_rec = await db.trade_recommendations.find_one({"id": rec_id}, {"_id": 0})
+        updated_rec = await repos.trade_recommendations.get_one(rec_id)
         return updated_rec
     except HTTPException:
         raise
@@ -845,7 +814,7 @@ async def _get_upstox_portfolio() -> dict:
     raw_positions = await upstox_client.get_positions()
 
     # Build symbol → sector lookup from our stocks DB
-    all_stocks = await db.stocks.find({}, {"_id": 0, "symbol": 1, "sector": 1}).to_list(500)
+    all_stocks = await repos.stocks.get_all_minimal()
     sector_map = {s["symbol"]: s.get("sector", "Unknown") for s in all_stocks}
 
     # Also build reverse map: Upstox trading_symbol → our symbol
@@ -946,16 +915,13 @@ async def get_portfolio():
             logger.error(f"Failed to fetch Upstox portfolio, falling back to local DB: {e}")
 
     # Sandbox mode (or live fallback)
-    holdings = await db.portfolio.find({"trade_mode": mode}, {"_id": 0}).to_list(100)
+    holdings = await repos.portfolio.get_many(mode)
     for h in holdings:
         if not h.get("sector"):
-            stock_doc = await db.stocks.find_one({"symbol": h["stock_symbol"]}, {"sector": 1})
+            stock_doc = await repos.stocks.get_by_symbol(h["stock_symbol"])
             if stock_doc and stock_doc.get("sector"):
                 h["sector"] = stock_doc["sector"]
-                await db.portfolio.update_one(
-                    {"stock_symbol": h["stock_symbol"], "trade_mode": mode},
-                    {"$set": {"sector": stock_doc["sector"]}},
-                )
+                await repos.portfolio.update(h["stock_symbol"], mode, {"sector": stock_doc["sector"]})
 
     total_invested = sum(h.get("invested_value", 0) for h in holdings)
     total_current = sum(h.get("current_value", 0) for h in holdings)
@@ -999,17 +965,7 @@ async def get_portfolio_sector_breakdown():
         except Exception as e:
             logger.error(f"Upstox sector breakdown failed: {e}")
 
-    pipeline = [
-        {"$match": {"trade_mode": mode}},
-        {"$group": {
-            "_id": "$sector",
-            "total_value": {"$sum": "$current_value"},
-            "count": {"$sum": 1}
-        }},
-        {"$sort": {"total_value": -1}}
-    ]
-    breakdown = await db.portfolio.aggregate(pipeline).to_list(20)
-    return [{"sector": b["_id"], "value": b["total_value"], "count": b["count"]} for b in breakdown]
+    return await repos.portfolio.get_sector_breakdown(mode)
 
 
 @api_router.get("/funds")
@@ -1056,7 +1012,7 @@ async def refresh_portfolio_prices():
     if mode == "live":
         return {"message": "Live portfolio prices come directly from Upstox", "updated": 0}
 
-    holdings = await db.portfolio.find({"trade_mode": mode}, {"_id": 0}).to_list(100)
+    holdings = await repos.portfolio.get_many(mode)
     if not holdings:
         return {"message": "Portfolio is empty", "updated": 0}
 
@@ -1068,7 +1024,7 @@ async def refresh_portfolio_prices():
         sym = h["stock_symbol"]
         price_data = quotes.get(sym)
         if not price_data:
-            stock_doc = await db.stocks.find_one({"symbol": sym}, {"_id": 0})
+            stock_doc = await repos.stocks.get_by_symbol(sym)
             if stock_doc and stock_doc.get("current_price", 0) > 0:
                 price_data = {"ltp": stock_doc["current_price"]}
 
@@ -1080,16 +1036,13 @@ async def refresh_portfolio_prices():
             pnl = current_val - invested
             pnl_pct = (pnl / invested * 100) if invested > 0 else 0.0
 
-            await db.portfolio.update_one(
-                {"stock_symbol": sym, "trade_mode": mode},
-                {"$set": {
-                    "current_price": ltp,
-                    "current_value": round(current_val, 2),
-                    "pnl": round(pnl, 2),
-                    "pnl_percent": round(pnl_pct, 2),
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
-                }}
-            )
+            await repos.portfolio.update(sym, mode, {
+                "current_price": ltp,
+                "current_value": round(current_val, 2),
+                "pnl": round(pnl, 2),
+                "pnl_percent": round(pnl_pct, 2),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            })
             updated += 1
 
     return {"message": f"Updated prices for {updated}/{len(holdings)} holdings", "updated": updated}
@@ -1100,7 +1053,7 @@ async def sell_holding(symbol: str, quantity: Optional[int] = None):
     """Directly sell a portfolio holding (full or partial) in the current mode.
     Places an order via Upstox, updates portfolio and trade history."""
     mode = _current_trade_mode()
-    holding = await db.portfolio.find_one({"stock_symbol": symbol.upper(), "trade_mode": mode}, {"_id": 0})
+    holding = await repos.portfolio.get_one(symbol.upper(), mode)
     if not holding:
         raise HTTPException(status_code=404, detail=f"No holding found for {symbol}")
 
@@ -1127,7 +1080,7 @@ async def sell_holding(symbol: str, quantity: Optional[int] = None):
         order_id=order_result.get("order_id", "MANUAL"),
         trade_mode=trade_mode,
     )
-    await db.trade_history.insert_one(trade.model_dump())
+    await repos.trade_history.insert(trade.model_dump())
     await update_portfolio(
         symbol=symbol.upper(),
         name=holding.get("stock_name", symbol.upper()),
@@ -1163,7 +1116,7 @@ async def scan_portfolio_for_sells():
     Does not delete any existing recommendations.
     """
     mode = _current_trade_mode()
-    holdings = await db.portfolio.find({"trade_mode": mode}, {"_id": 0}).to_list(100)
+    holdings = await repos.portfolio.get_many(mode)
     if not holdings:
         return {"message": "Portfolio is empty", "signals": [], "sell_count": 0}
 
@@ -1209,7 +1162,7 @@ async def scan_portfolio_for_sells():
                         key_signals=signal.get("key_signals", {}),
                         trade_mode=mode,
                     )
-                    await db.trade_recommendations.insert_one(trade_rec.model_dump())
+                    await repos.trade_recommendations.insert(trade_rec.model_dump())
 
             await asyncio.sleep(2)
         except Exception as e:
@@ -1237,7 +1190,7 @@ async def scan_portfolio_for_sells():
 async def get_trade_history(limit: int = 50):
     """Get trade execution history for the current mode."""
     mode = _current_trade_mode()
-    trades = await db.trade_history.find({"trade_mode": mode}, {"_id": 0}).sort("executed_at", -1).to_list(limit)
+    trades = await repos.trade_history.get_many(mode, limit)
     return trades
 
 
@@ -1246,16 +1199,10 @@ async def get_trade_stats():
     """Get trading statistics for the current mode."""
     mode = _current_trade_mode()
     mode_filter = {"trade_mode": mode}
-    total_trades = await db.trade_history.count_documents(mode_filter)
-    buy_trades = await db.trade_history.count_documents({**mode_filter, "action": "BUY"})
-    sell_trades = await db.trade_history.count_documents({**mode_filter, "action": "SELL"})
-    
-    pipeline = [
-        {"$match": mode_filter},
-        {"$group": {"_id": None, "total_value": {"$sum": "$total_value"}}}
-    ]
-    result = await db.trade_history.aggregate(pipeline).to_list(1)
-    total_value = result[0]["total_value"] if result else 0
+    total_trades = await repos.trade_history.count(mode_filter)
+    buy_trades = await repos.trade_history.count({**mode_filter, "action": "BUY"})
+    sell_trades = await repos.trade_history.count({**mode_filter, "action": "SELL"})
+    total_value = await repos.trade_history.sum_total_value(mode)
     
     return {
         "total_trades": total_trades,
@@ -1271,10 +1218,10 @@ async def get_trade_stats():
 async def get_settings():
     """Get application settings (risk management and trading parameters only).
     Upstox tokens are managed via .env and never stored in DB."""
-    settings = await db.settings.find_one({"id": "main_settings"}, {"_id": 0})
+    settings = await repos.settings.get()
     if not settings:
         default_settings = Settings()
-        await db.settings.insert_one(default_settings.model_dump())
+        await repos.settings.upsert(default_settings.model_dump())
         settings = default_settings.model_dump()
 
     # Strip any legacy token fields that may still be in old DB docs
@@ -1290,14 +1237,7 @@ async def update_settings(settings: Settings):
     settings_dict = settings.model_dump()
     settings_dict["updated_at"] = datetime.now(timezone.utc).isoformat()
 
-    await db.settings.update_one(
-        {"id": "main_settings"},
-        {
-            "$set": settings_dict,
-            "$unset": {"upstox_api_key": "", "upstox_api_secret": "", "upstox_access_token": ""},
-        },
-        upsert=True
-    )
+    await repos.settings.upsert(settings_dict)
 
     return {"message": "Settings updated successfully"}
 
@@ -1321,11 +1261,7 @@ async def set_model(body: dict):
         raise HTTPException(status_code=400, detail=f"Unknown model. Available: {available}")
 
     set_preferred_model(model)
-    await db.settings.update_one(
-        {"id": "main_settings"},
-        {"$set": {"gemini_model": model, "updated_at": datetime.now(timezone.utc).isoformat()}},
-        upsert=True,
-    )
+    await repos.settings.upsert({"gemini_model": model, "updated_at": datetime.now(timezone.utc).isoformat()})
     return {"message": f"Model set to {model or 'auto'}", "active": get_active_model()}
 
 
@@ -1423,7 +1359,7 @@ async def get_dashboard_stats():
             total_invested = total_current = 0
             holdings_count = 0
     else:
-        portfolio = await db.portfolio.find(mode_filter, {"_id": 0}).to_list(100)
+        portfolio = await repos.portfolio.get_many(mode)
         total_invested = sum(h.get("invested_value", 0) for h in portfolio)
         total_current = sum(h.get("current_value", 0) for h in portfolio)
         holdings_count = len(portfolio)
@@ -1439,12 +1375,12 @@ async def get_dashboard_stats():
         account = await get_or_create_account()
         available_margin = account.get("current_capital", 0)
 
-    pending_count = await db.trade_recommendations.count_documents({"status": "pending", **mode_filter})
+    pending_count = await repos.trade_recommendations.count({"status": "pending", **mode_filter})
 
     today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-    today_trades = await db.trade_history.count_documents({"executed_at": {"$gte": today_start}, **mode_filter})
+    today_trades = await repos.trade_history.count({"executed_at": {"$gte": today_start}, **mode_filter})
 
-    stock_count = await db.stocks.count_documents({})
+    stock_count = await repos.stocks.count()
 
     return {
         "portfolio_value": round(total_current, 2),
@@ -1469,8 +1405,7 @@ async def update_portfolio(
     """Update portfolio after a trade, preserving trade context for sell signal generation.
     Queries are scoped by trade_mode so the same stock can exist in both live and sandbox portfolios.
     """
-    query = {"stock_symbol": symbol, "trade_mode": trade_mode}
-    existing = await db.portfolio.find_one(query, {"_id": 0})
+    existing = await repos.portfolio.get_one(symbol, trade_mode)
     
     if action == "BUY":
         if existing:
@@ -1494,7 +1429,7 @@ async def update_portfolio(
                 update_fields["stop_loss"] = stop_loss
             if recommendation_id:
                 update_fields["ai_recommendation_id"] = recommendation_id
-            await db.portfolio.update_one(query, {"$set": update_fields})
+            await repos.portfolio.update(symbol, trade_mode, update_fields)
         else:
             portfolio = Portfolio(
                 stock_symbol=symbol,
@@ -1514,21 +1449,18 @@ async def update_portfolio(
                 bought_at=datetime.now(timezone.utc).isoformat(),
                 ai_recommendation_id=recommendation_id,
             )
-            await db.portfolio.insert_one(portfolio.model_dump())
+            await repos.portfolio.insert(portfolio.model_dump())
     
     elif action == "SELL" and existing:
         new_qty = existing["quantity"] - quantity
         if new_qty <= 0:
-            await db.portfolio.delete_one(query)
+            await repos.portfolio.delete(symbol, trade_mode)
         else:
             new_invested = new_qty * existing["avg_buy_price"]
-            await db.portfolio.update_one(
-                query,
-                {"$set": {
-                    "quantity": new_qty,
-                    "invested_value": new_invested,
-                    "current_price": price,
-                    "current_value": new_qty * price,
-                    "updated_at": datetime.now(timezone.utc).isoformat()
-                }}
-            )
+            await repos.portfolio.update(symbol, trade_mode, {
+                "quantity": new_qty,
+                "invested_value": new_invested,
+                "current_price": price,
+                "current_value": new_qty * price,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            })
