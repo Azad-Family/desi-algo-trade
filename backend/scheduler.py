@@ -37,6 +37,7 @@ from sandbox import (
     squareoff_intraday_positions,
 )
 from ai_engine import generate_trade_recommendation, deep_research
+from alerts import check_exit_alerts, check_entry_alerts
 from models import TradeRecommendation
 
 logger = logging.getLogger(__name__)
@@ -424,6 +425,12 @@ async def run_daily_scan() -> Dict[str, Any]:
                         key_signals=recommendation.get("key_signals", {}),
                         status="pending",
                         trade_mode="live",
+                        entry_zone_low=recommendation.get("entry_zone_low"),
+                        entry_zone_high=recommendation.get("entry_zone_high"),
+                        invalidation_level=recommendation.get("invalidation_level"),
+                        target_2=recommendation.get("target_2"),
+                        risk_reward_ratio=recommendation.get("risk_reward_ratio"),
+                        confidence_breakdown=recommendation.get("confidence_breakdown", {}),
                     )
                     await db.trade_recommendations.insert_one(live_rec.model_dump())
                     live_recs_created += 1
@@ -1131,6 +1138,17 @@ async def _monitor_loop():
                 if exits:
                     logger.info(f"Auto-exited {len(exits)} sandbox positions")
                 await update_sandbox_prices()
+
+                # Timing alerts (alert-only, active mode) — exit hits + entry-zone reached
+                try:
+                    exit_alerts = await check_exit_alerts()
+                    entry_alerts = await check_entry_alerts()
+                    if exit_alerts or entry_alerts:
+                        logger.info(
+                            f"Alerts raised: {entry_alerts} entry-ready, {exit_alerts} exit"
+                        )
+                except Exception as e:
+                    logger.error(f"Alert check failed: {e}")
 
                 now = _ist_now()
                 today = now.date()

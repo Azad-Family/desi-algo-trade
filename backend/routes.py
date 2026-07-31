@@ -26,6 +26,7 @@ from candle_cache import get_candles as get_candles_cached
 from market_context import get_market_context, format_market_context, get_sector_rank
 from correlation import get_correlated_peers, get_beta, format_correlation_for_prompt
 from fundamentals import get_fundamentals, format_fundamentals_for_prompt, refresh_fundamentals
+from notifier import send_telegram, is_telegram_configured
 
 logger = logging.getLogger(__name__)
 upstox_client = UpstoxClient()
@@ -862,6 +863,13 @@ async def deep_research_stock(symbol: str, analysis_type: str = "hybrid"):
             key_signals=sig.get("key_signals", {}),
             product_type=sig.get("product_type", "DELIVERY"),
             trade_mode=mode,
+            entry_zone_low=sig.get("entry_zone_low"),
+            entry_zone_high=sig.get("entry_zone_high"),
+            invalidation_level=sig.get("invalidation_level"),
+            target_2=sig.get("target_2"),
+            risk_reward_ratio=sig.get("risk_reward_ratio"),
+            confidence_breakdown=sig.get("confidence_breakdown", {}),
+            verification_notes=(result.get("verification", "") or "")[:1500],
         )
         await db.trade_recommendations.insert_one(trade_rec.model_dump())
 
@@ -2117,3 +2125,52 @@ async def update_portfolio(
                     "updated_at": datetime.now(timezone.utc).isoformat()
                 }}
             )
+
+
+# ============ ALERTS (timing notifications) ============
+@api_router.get("/alerts")
+async def get_alerts(status: str = None, limit: int = 50):
+    """List timing alerts (most recent first). Optional status filter: new|seen|dismissed."""
+    query = {}
+    if status:
+        query["status"] = status
+    alerts = await db.alerts.find(query, {"_id": 0}).sort("created_at", -1).to_list(limit)
+    unread = await db.alerts.count_documents({"status": "new"})
+    return {"alerts": alerts, "unread": unread}
+
+
+@api_router.post("/alerts/{alert_id}/ack")
+async def acknowledge_alert(alert_id: str, dismiss: bool = False):
+    """Mark an alert as seen (or dismissed)."""
+    new_status = "dismissed" if dismiss else "seen"
+    result = await db.alerts.update_one(
+        {"id": alert_id}, {"$set": {"status": new_status}}
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    return {"id": alert_id, "status": new_status}
+
+
+@api_router.post("/alerts/mark-all-seen")
+async def mark_all_alerts_seen():
+    """Mark every 'new' alert as seen."""
+    result = await db.alerts.update_many(
+        {"status": "new"}, {"$set": {"status": "seen"}}
+    )
+    return {"updated": result.modified_count}
+
+
+@api_router.post("/alerts/test-telegram")
+async def test_telegram():
+    """Send a test message to verify Telegram is configured correctly."""
+    if not is_telegram_configured():
+        raise HTTPException(
+            status_code=400,
+            detail="Telegram not configured — set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env",
+        )
+    ok = await send_telegram(
+        "\u2705 *Desi Algo Trade* — Telegram alerts are wired up correctly."
+    )
+    if not ok:
+        raise HTTPException(status_code=502, detail="Telegram send failed — check token/chat id")
+    return {"delivered": True}

@@ -340,7 +340,7 @@ def _extract_blocks_from_tool_result(
 def _sanitize_for_json(obj):
     """Recursively make objects JSON-serializable, stripping private keys."""
     if isinstance(obj, dict):
-        return {
+                    return {
             k: _sanitize_for_json(v)
             for k, v in obj.items()
             if not k.startswith("_")

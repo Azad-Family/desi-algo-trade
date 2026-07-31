@@ -420,12 +420,24 @@ RULES:
 5. Confidence must reflect BOTH the initial analysis AND the verification stress-test.
 6. Provide structured confidence breakdown.
 
+RULES (continued):
+7. Provide an ENTRY ZONE (a small price band to enter on), not just a single price. \
+For BUY the zone is typically at/below current price (pullback to support); for SHORT \
+at/above current price (bounce to resistance).
+8. Provide an INVALIDATION level — the price at which the thesis is proven wrong and the \
+trade should be abandoned (usually just beyond the stop-loss).
+9. Provide a secondary target (target_2) for partial profit booking beyond target_price.
+
 RESPOND WITH ONLY VALID JSON (no markdown, no explanation):
 {{
     "action": "BUY" | "SHORT" | "HOLD",
     "current_price": {current_price},
-    "target_price": <number>,
+    "entry_zone_low": <number, lower bound of ideal entry band>,
+    "entry_zone_high": <number, upper bound of ideal entry band>,
+    "target_price": <number, first target>,
+    "target_2": <number, second target for partial booking>,
     "stop_loss": <number>,
+    "invalidation_level": <number, thesis is dead beyond this>,
     "product_type": "DELIVERY" | "INTRADAY",
     "trade_horizon": "short_term" | "medium_term" | "long_term",
     "horizon_rationale": "<why this horizon>",

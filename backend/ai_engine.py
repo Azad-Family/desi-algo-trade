@@ -801,6 +801,13 @@ async def deep_research(
                             product_type = "INTRADAY" if action == "SHORT" else signal_data.get("product_type", "DELIVERY")
 
                         if signal_data:
+                            def _num(key):
+                                try:
+                                    v = signal_data.get(key)
+                                    return float(v) if v not in (None, "") else None
+                                except (TypeError, ValueError):
+                                    return None
+
                             research_log["signal"] = {
                                 "stock_symbol": stock_symbol,
                                 "stock_name": stock_name,
@@ -809,12 +816,17 @@ async def deep_research(
                                 "trade_horizon": signal_data.get("trade_horizon", "short_term"),
                                 "horizon_rationale": signal_data.get("horizon_rationale", ""),
                                 "target_price": target_price,
+                                "target_2": _num("target_2"),
+                                "entry_zone_low": _num("entry_zone_low"),
+                                "entry_zone_high": _num("entry_zone_high"),
+                                "invalidation_level": _num("invalidation_level"),
                                 "current_price": eff_price,
                                 "stop_loss": stop_loss_val,
                                 "quantity": quantity,
                                 "ai_reasoning": signal_data.get("reasoning", ""),
                                 "confidence_score": float(signal_data.get("confidence", step2_confidence)),
                                 "confidence_breakdown": signal_data.get("confidence_breakdown", {}),
+                                "risk_reward_ratio": signal_data.get("risk_reward_ratio"),
                                 "key_signals": signal_data.get("key_signals", {}),
                             }
                 else:

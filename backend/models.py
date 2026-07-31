@@ -97,6 +97,16 @@ class TradeRecommendation(BaseModel):
     horizon_rationale: Optional[str] = None
     product_type: str = "DELIVERY"
     key_signals: Dict[str, str] = {}
+    # --- Reviewable-memo fields (populated by deep research when available) ---
+    entry_zone_low: Optional[float] = None
+    entry_zone_high: Optional[float] = None
+    invalidation_level: Optional[float] = None
+    target_2: Optional[float] = None
+    risk_reward_ratio: Optional[str] = None
+    verification_notes: Optional[str] = None
+    confidence_breakdown: Dict[str, Any] = {}
+    # Set true once an entry-ready alert has been raised for this rec
+    entry_alerted: bool = False
     status: str = "pending"
     trade_mode: str = "live"
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
@@ -161,7 +171,38 @@ class Settings(BaseModel):
     max_position_size: int = 100
     risk_per_trade_percent: float = 2.0
     auto_analysis_enabled: bool = True
+    # --- Timing alerts (alert-only; no auto real-money orders) ---
+    live_monitor_enabled: bool = True
+    telegram_alerts_enabled: bool = True
+    signal_stale_minutes: int = 30
     updated_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+
+class TradeAlert(BaseModel):
+    """A time-sensitive, actionable alert for the trader to review.
+
+    Alerts are informational only — they never place orders. They tell the
+    user WHEN a reviewed thesis reaches an actionable moment (entry zone hit,
+    stop-loss/target reached, or thesis invalidated).
+    """
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=lambda: str(uuid_lib.uuid4()))
+    # entry_ready | exit_stop | exit_target | thesis_broken
+    alert_type: str
+    stock_symbol: str
+    stock_name: str = ""
+    trade_mode: str = "live"
+    title: str
+    message: str
+    reasoning: str = ""
+    price: Optional[float] = None
+    level: Optional[float] = None
+    rec_id: Optional[str] = None
+    position_id: Optional[str] = None
+    dedup_key: str = ""
+    status: str = "new"  # new | seen | dismissed
+    delivered_telegram: bool = False
+    created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
 
 class AIAnalysisRequest(BaseModel):
